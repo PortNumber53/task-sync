@@ -67,23 +67,77 @@ type TaskSettings struct {
 
 // GetTaskSettings retrieves and unmarshals the settings for a given task.
 func GetTaskSettings(db *sql.DB, taskID int) (*TaskSettings, error) {
-	var settingsJSON sql.NullString
-	err := db.QueryRow("SELECT settings FROM tasks WHERE id = $1", taskID).Scan(&settingsJSON)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return &TaskSettings{}, nil // No task found, return empty settings
-		}
-		return nil, fmt.Errorf("failed to query task settings for task %d: %w", taskID, err)
-	}
+    var settingsJSON sql.NullString
+    err := db.QueryRow("SELECT settings FROM tasks WHERE id = $1", taskID).Scan(&settingsJSON)
+    if err != nil {
+        if err == sql.ErrNoRows {
+            return &TaskSettings{}, nil // No task found, return empty settings
+        }
+        return nil, fmt.Errorf("failed to query task settings for task %d: %w", taskID, err)
+    }
 
-	var settings TaskSettings
-	if settingsJSON.Valid && settingsJSON.String != "" && settingsJSON.String != "null" {
-		if err := json.Unmarshal([]byte(settingsJSON.String), &settings); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal task settings for task %d: %w", taskID, err)
-		}
-	}
+    // Normalize legacy hyphenated cleanup key and persist if needed
+    if settingsJSON.Valid && settingsJSON.String != "" && settingsJSON.String != "null" {
+        if normalized, changed, nerr := normalizeHeldOutCleanupKeys(settingsJSON.String); nerr == nil && changed {
+            // Persist normalized JSON back to DB
+            if _, uerr := db.Exec("UPDATE tasks SET settings = $1, updated_at = NOW() WHERE id = $2", normalized, taskID); uerr == nil {
+                settingsJSON.String = normalized
+            }
+        }
+    }
 
-	return &settings, nil
+    var settings TaskSettings
+    if settingsJSON.Valid && settingsJSON.String != "" && settingsJSON.String != "null" {
+        if err := json.Unmarshal([]byte(settingsJSON.String), &settings); err != nil {
+            return nil, fmt.Errorf("failed to unmarshal task settings for task %d: %w", taskID, err)
+        }
+    }
+
+    return &settings, nil
+}
+
+// normalizeHeldOutCleanupKeys ensures the canonical key 'held_out_test_clean_up' is present
+// and removes the legacy hyphenated key 'held_out_test-clean_up' when appropriate.
+// Rules:
+// - If only hyphenated exists -> rename to underscored
+// - If both exist -> remove hyphenated, keep underscored
+// Returns: normalized JSON string, whether a change was made, and error if any
+func normalizeHeldOutCleanupKeys(raw string) (string, bool, error) {
+    var m map[string]json.RawMessage
+    if err := json.Unmarshal([]byte(raw), &m); err != nil {
+        return "", false, err
+    }
+
+    changed := false
+    const canon = "held_out_test_clean_up"
+    const legacy = "held_out_test-clean_up"
+
+    _, hasCanon := m[canon]
+    legacyVal, hasLegacy := m[legacy]
+
+    switch {
+    case hasLegacy && !hasCanon:
+        // Move legacy -> canon
+        m[canon] = legacyVal
+        delete(m, legacy)
+        changed = true
+    case hasLegacy && hasCanon:
+        // Drop legacy
+        delete(m, legacy)
+        changed = true
+    default:
+        // nothing to do
+    }
+
+    if !changed {
+        return raw, false, nil
+    }
+
+    out, err := json.Marshal(m)
+    if err != nil {
+        return "", false, err
+    }
+    return string(out), true, nil
 }
 
 // UpdateTaskSettings marshals and saves the settings for a given task.

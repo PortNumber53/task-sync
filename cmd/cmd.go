@@ -128,7 +128,7 @@ func HandleStep() {
 	case "original":
 		handlers.HandleStepOriginal(db)
 	case "cleanup-rubric-shells":
-		HandleStepCleanupRubricShells(db)
+		handlers.HandleStepCleanupRubricShells(db)
 	default:
 		fmt.Printf("Unknown step subcommand: %s\n", subcommand)
 		helpPkg.PrintStepHelp()

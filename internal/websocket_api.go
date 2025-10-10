@@ -6,6 +6,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/PortNumber53/task-sync/internal/shellbroker"
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 )
@@ -15,6 +16,11 @@ func RegisterWebsocketRoutes(r *gin.Engine, db *sql.DB) {
 	// /ws/updates - WebSocket endpoint for real-time updates
 	r.GET("/ws/updates", func(c *gin.Context) {
 		handlerWebsocketUpdates(c, db)
+	})
+
+	// /ws/shell - WebSocket endpoint for shell broker commands
+	r.GET("/ws/shell", func(c *gin.Context) {
+		handlerWebsocketShell(c)
 	})
 }
 
@@ -61,7 +67,7 @@ func handlerWebsocketUpdates(c *gin.Context, db *sql.DB) {
 		rows, err := db.Query(filterQuery, filterArgs...)
 		if err != nil {
 			// Log error to tmp/api-errors.log
-			logFile, ferr := os.OpenFile("tmp/api-errors.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+			logFile, ferr := os.OpenFile("tmp/api-errors.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 			if ferr == nil {
 				logMsg := time.Now().Format(time.RFC3339) + " | DB Query Error: " + err.Error() + "\n"
 				logFile.WriteString(logMsg)
@@ -88,6 +94,61 @@ func handlerWebsocketUpdates(c *gin.Context, db *sql.DB) {
 		rows.Close()
 		if taskIDFilter == "" {
 			filterArgs[0] = lastID // update lastID for next poll
+		}
+	}
+}
+
+// handlerWebsocketShell allows clients to execute commands via the shell broker over websockets.
+func handlerWebsocketShell(c *gin.Context) {
+	ws, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+	if err != nil {
+		c.String(http.StatusInternalServerError, "Failed to upgrade to websocket: %v", err)
+		return
+	}
+	defer ws.Close()
+
+	type shellRequest struct {
+		Container string `json:"container"`
+		Command   string `json:"command"`
+	}
+
+	type shellResponse struct {
+		Container string `json:"container"`
+		Command   string `json:"command"`
+		Output    string `json:"output"`
+		ExitCode  int    `json:"exit_code"`
+		Error     string `json:"error,omitempty"`
+	}
+
+	broker := shellbroker.Get()
+
+	for {
+		var req shellRequest
+		if err := ws.ReadJSON(&req); err != nil {
+			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
+				ws.WriteJSON(shellResponse{Error: err.Error()})
+			}
+			return
+		}
+
+		if req.Container == "" || req.Command == "" {
+			ws.WriteJSON(shellResponse{Error: "container and command are required"})
+			continue
+		}
+
+		output, exitCode, execErr := broker.Exec(req.Container, req.Command)
+		resp := shellResponse{
+			Container: req.Container,
+			Command:   req.Command,
+			Output:    output,
+			ExitCode:  exitCode,
+		}
+		if execErr != nil {
+			resp.Error = execErr.Error()
+		}
+
+		if err := ws.WriteJSON(resp); err != nil {
+			return
 		}
 	}
 }

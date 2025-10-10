@@ -1,16 +1,17 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
-	"os"
 	"net/http"
-	"context"
+	"os"
 	"time"
 
 	cmd "github.com/PortNumber53/task-sync/cmd"
 	help "github.com/PortNumber53/task-sync/help"
 	"github.com/PortNumber53/task-sync/internal"
+	"github.com/PortNumber53/task-sync/internal/shellbroker"
 	"github.com/PortNumber53/task-sync/pkg/models"
 )
 
@@ -29,8 +30,8 @@ func main() {
 	if remoteFlagIdx != -1 {
 		os.Args = append(os.Args[:remoteFlagIdx], os.Args[remoteFlagIdx+1:]...)
 	}
-    // Initialize StepLogger at the start to avoid nil pointer dereference
-    models.StepLogger = log.New(os.Stdout, "STEP: ", log.Ldate|log.Ltime|log.Lshortfile)
+	// Initialize StepLogger at the start to avoid nil pointer dereference
+	models.StepLogger = log.New(os.Stdout, "STEP: ", log.Ldate|log.Ltime|log.Lshortfile)
 
 	// Check for --help or -h as the first argument
 	if len(os.Args) > 1 && (os.Args[1] == "--help" || os.Args[1] == "-h") {
@@ -55,6 +56,9 @@ func main() {
 			os.Exit(1)
 		}
 		defer db.Close()
+
+		broker := shellbroker.Get()
+		defer broker.Shutdown()
 
 		// Start API server
 		srv, quit := internal.NewAPIServer(listenAddr, db)
@@ -100,6 +104,8 @@ func main() {
 			return
 		}
 		cmd.HandleTask()
+	case "shell":
+		cmd.HandleShell()
 	case "migrate":
 		cmd.HandleMigrate()
 	case "cleanup":

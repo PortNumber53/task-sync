@@ -2,6 +2,10 @@
 
 ## Configuration
 
+```
+lsof -i :8064
+```
+
 Task Sync reads its configuration from `~/.config/task/task.conf`. This file controls PASS/FAIL markers, timeouts, and the database connection. The `.env` file is now optional and only used as a fallback if settings are not present in `task.conf`.
 
 Create the file and populate it like this:
@@ -27,9 +31,9 @@ DB_SSL=false
 
 Notes:
 
-- __Load order__: `DATABASE_URL` in `task.conf` is used if present; otherwise `DB_*` keys are used. If neither are present, environment variables (including optional `.env`) are used as a fallback.
-- __SSL__: `DB_SSL` accepts `false`, `true` (maps to `require`), or an explicit `sslmode` (e.g., `disable`, `require`).
-- __Timeout__: `TIMEOUT_SECONDS` controls rubric command hard timeouts.
+- **Load order**: `DATABASE_URL` in `task.conf` is used if present; otherwise `DB_*` keys are used. If neither are present, environment variables (including optional `.env`) are used as a fallback.
+- **SSL**: `DB_SSL` accepts `false`, `true` (maps to `require`), or an explicit `sslmode` (e.g., `disable`, `require`).
+- **Timeout**: `TIMEOUT_SECONDS` controls rubric command hard timeouts.
 
 ## Task Commands
 
@@ -40,6 +44,7 @@ To execute all steps for a specific task (by its numeric ID):
 ```bash
 ./task-sync task run <task_id>
 ```
+
 - This command will process all steps associated with the given task, in ID order.
 - Example:
   ```bash
@@ -54,7 +59,6 @@ To process all pending steps for all tasks:
 ```bash
 ./task-sync run-steps
 ```
-
 
 ### Update an Existing Step (CLI examples)
 
@@ -76,8 +80,6 @@ Examples:
 ./task-sync step edit <step_id> --remove-key docker_run.parameters
 ```
 
-
-
 `task-sync` is a command-line tool for defining and executing multi-step tasks. It uses a PostgreSQL database to store task and step definitions, allowing for complex workflows with dependencies.
 
 ## Database Schema
@@ -88,29 +90,29 @@ The application relies on two primary tables: `tasks` and `steps`.
 
 Stores the high-level tasks.
 
-| Column     | Type        | Description                                      |
-|------------|-------------|--------------------------------------------------|
-| `id`         | `SERIAL`    | Primary Key                                      |
-| `name`       | `TEXT`      | The unique name of the task.                     |
-| `status`     | `TEXT`      | The current status of the task (e.g., 'new').    |
-| `local_path` | `TEXT`      | The local filesystem path relevant to the task.  |
-| `created_at` | `TIMESTAMPTZ` | Timestamp of creation.                           |
-| `updated_at` | `TIMESTAMPTZ` | Timestamp of the last update.                    |
+| Column       | Type          | Description                                     |
+| ------------ | ------------- | ----------------------------------------------- |
+| `id`         | `SERIAL`      | Primary Key                                     |
+| `name`       | `TEXT`        | The unique name of the task.                    |
+| `status`     | `TEXT`        | The current status of the task (e.g., 'new').   |
+| `local_path` | `TEXT`        | The local filesystem path relevant to the task. |
+| `created_at` | `TIMESTAMPTZ` | Timestamp of creation.                          |
+| `updated_at` | `TIMESTAMPTZ` | Timestamp of the last update.                   |
 
 ### `steps` Table
 
 Stores the individual steps that make up a task.
 
-| Column     | Type        | Description                                                                 |
-|------------|-------------|-----------------------------------------------------------------------------|
-| `id`         | `SERIAL`    | Primary Key                                                                 |
-| `task_id`    | `INTEGER`   | Foreign key to the `tasks` table.                                           |
-| `title`      | `TEXT`      | A descriptive title for the step.                                           |
+| Column    | Type      | Description                       |
+| --------- | --------- | --------------------------------- |
+| `id`      | `SERIAL`  | Primary Key                       |
+| `task_id` | `INTEGER` | Foreign key to the `tasks` table. |
+| `title`   | `TEXT`    | A descriptive title for the step. |
 
-| `settings`   | `JSONB`     | A JSON object containing the configuration for this step's execution.       |
-| `results`    | `JSONB`     | A JSON object where the results of the step execution are stored.           |
-| `created_at` | `TIMESTAMPTZ` | Timestamp of creation.                                                      |
-| `updated_at` | `TIMESTAMPTZ` | Timestamp of the last update.                                               |
+| `settings` | `JSONB` | A JSON object containing the configuration for this step's execution. |
+| `results` | `JSONB` | A JSON object where the results of the step execution are stored. |
+| `created_at` | `TIMESTAMPTZ` | Timestamp of creation. |
+| `updated_at` | `TIMESTAMPTZ` | Timestamp of the last update. |
 
 ---
 
@@ -142,20 +144,19 @@ Checks for the existence of one or more files. The step succeeds only if all spe
 
 The value for `file_exists` can be a single string for one file, or an array of strings for multiple files.
 
-*Single File:*
+_Single File:_
+
 ```json
 {
   "file_exists": "path/to/your/file1.txt"
 }
 ```
 
-*Multiple Files:*
+_Multiple Files:_
+
 ```json
 {
-  "file_exists": [
-    "path/to/your/file1.txt",
-    "path/to/another/file2.go"
-  ]
+  "file_exists": ["path/to/your/file1.txt", "path/to/another/file2.go"]
 }
 ```
 
@@ -187,14 +188,12 @@ Builds a Docker image from a Dockerfile. It tracks file changes using hashes to 
     "image_id": "my-app",
     "image_tag": "latest",
     "files": {
-        "main.go": "<hash_of_main.go>",
-        "go.mod": "<hash_of_go.mod>",
-        "Dockerfile": "<hash_of_Dockerfile>"
+      "main.go": "<hash_of_main.go>",
+      "go.mod": "<hash_of_go.mod>",
+      "Dockerfile": "<hash_of_Dockerfile>"
     },
     "parameters": ["--build-arg", "VERSION=1.0"],
-    "depends_on": [
-      { "id": 101 }
-    ]
+    "depends_on": [{ "id": 101 }]
   }
 }
 ```
@@ -211,9 +210,7 @@ Runs a Docker container from a previously built or pulled image. The `image_id` 
     "container_name": "my-running-app",
     "parameters": ["-p", "8080:80"],
     "keep_forever": false,
-    "depends_on": [
-      { "id": 102 }
-    ]
+    "depends_on": [{ "id": 102 }]
   }
 }
 ```
@@ -230,9 +227,7 @@ Creates and manages a pool of running Docker containers from a specific image. T
     "pool_size": 3,
     "parameters": ["-v", "/data:/data"],
     "keep_forever": true,
-    "depends_on": [
-      { "id": 102 }
-    ]
+    "depends_on": [{ "id": 102 }]
   }
 }
 ```
@@ -245,21 +240,21 @@ Executes a series of shell commands inside a running Docker container. The conta
 
 ```json
 {
-    "docker_shell": {
-        "command": [
-            {
-                "bash": "echo 'hello world'"
-            },
-            {
-                "bash": "ls -la"
-            }
-        ],
-        "depends_on": [
-            {
-                "id": 103
-            }
-        ]
-    }
+  "docker_shell": {
+    "command": [
+      {
+        "bash": "echo 'hello world'"
+      },
+      {
+        "bash": "ls -la"
+      }
+    ],
+    "depends_on": [
+      {
+        "id": 103
+      }
+    ]
+  }
 }
 ```
 
@@ -294,9 +289,7 @@ Manages a set of rubrics and generates `rubric_shell` steps for each criterion. 
       "solution1.patch": "container-1",
       "solution2.patch": "container-2"
     },
-    "depends_on": [
-      { "id": 104 }
-    ]
+    "depends_on": [{ "id": 104 }]
   }
 }
 ```
@@ -319,9 +312,7 @@ Executes a test command against a specific rubric criterion inside one or more D
     "counter": "1",
     "score": 10,
     "required": true,
-    "depends_on": [
-      { "id": 105 }
-    ]
+    "depends_on": [{ "id": 105 }]
   }
 }
 ```
@@ -338,20 +329,18 @@ A comprehensive step that dynamically generates `rubric_shell` steps based on ru
     "rubrics": ["TASK_DATA.md"],
     "hash": "<hash_of_TASK_DATA.md>",
     "files": {
-        "file1.txt": "<hash_of_file1.txt>"
+      "file1.txt": "<hash_of_file1.txt>"
     },
     "assign_containers": {
       "solution1.patch": "container-1",
       "solution2.patch": "container-2"
     },
     "environment": {
-        "docker": true,
-        "image_id": "my-image",
-        "image_tag": "latest"
+      "docker": true,
+      "image_id": "my-image",
+      "image_tag": "latest"
     },
-    "depends_on": [
-      { "id": 106 }
-    ]
+    "depends_on": [{ "id": 106 }]
   }
 }
 ```
@@ -393,15 +382,11 @@ Runs a command in a new or existing Docker container.
   "docker_run": {
     "image_tag": "my-custom-app:latest",
     "image_id": "sha256:...",
-    "command": [
-      "./my_app", "--verbose"
-    ],
+    "command": ["./my_app", "--verbose"],
     "container_name": "my-app-container",
     "parameters": ["-p", "8080:80", "--rm"],
     "keep_forever": true,
-    "depends_on": [
-      { "id": 102 }
-    ]
+    "depends_on": [{ "id": 102 }]
   }
 }
 ```
@@ -566,12 +551,14 @@ Pulls a Docker image from a registry.
     "image_tag": "nginx:latest",
     "image_id": "sha256:abcdef123456...", // Optional: For verification after pull
     "prevent_run_before": "2024-01-01T00:00:00Z", // Optional: RFC3339 timestamp
-    "depends_on": [ // Optional
+    "depends_on": [
+      // Optional
       { "id": 104 }
     ]
   }
 }
 ```
+
 - `image_tag`: The full tag of the Docker image to pull (e.g., `ubuntu:22.04`, `my-private-repo/my-image:v1.2.3`). This is required.
 - `image_id` (optional): If provided, the system will verify that the pulled image's ID matches this value. If not provided, the system will fetch and store the pulled image's ID in the step results and settings.
 - `prevent_run_before` (optional): An RFC3339 formatted timestamp (e.g., `2023-12-31T23:59:59Z`). If this timestamp is in the future, the step will be skipped until the specified time. After a successful pull, this field is automatically updated to 6 hours in the future to prevent rapid successive pulls.
@@ -579,7 +566,7 @@ Pulls a Docker image from a registry.
 
 **Example CLI Command:**
 
-```bash
+````bash
 ./task-sync step create --task-id 1 --title "Pull Nginx Image" --settings '{
   "docker_pull": {
     "image_tag": "nginx:latest"
@@ -610,7 +597,7 @@ Manages a pool of identical Docker containers, ensuring a specified number of in
     ]
   }
 }
-```
+````
 
 - `image_tag` (required): The Docker image to use for the containers in the pool.
 - `image_id` (optional): The specific image ID to use. If provided by a dependency (like a `docker_build` step), it will be used.
@@ -622,7 +609,7 @@ Manages a pool of identical Docker containers, ensuring a specified number of in
 
 **Example CLI Command:**
 
-```bash
+````bash
 ./task-sync step create --task-id 1 --title "Create Worker Pool" --settings '{
   "docker_pool": {
     "image_tag": "my-worker:1.0",
@@ -657,7 +644,7 @@ Parses a rubric Markdown file and dynamically creates `rubric_shell` steps for e
     ]
   }
 }
-```
+````
 
 - `file` (required): The path to the Markdown file containing rubric criteria.
 - `held_out_test` (optional): Path to a patch file for a held-out test.
@@ -710,6 +697,7 @@ Executes a test command for a single rubric criterion. This step is generated au
 ## Rubric Import Logic Update
 
 As of the latest changes, the rubric import system now supports importing from a JSON file (rubrics.json) in addition to the traditional markdown file. When rubrics.json is present in the task directory, it is prioritized, and the markdown file is ignored. The JSON structure is mapped to the Criterion model as follows:
+
 - Counter: Generated from array index (starting at 1)
 - Title: From `rubricItemId`
 - Rubric: From `criterion`

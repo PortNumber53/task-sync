@@ -13,6 +13,7 @@ Available Commands:
   migrate    Manage database migrations
   task       Manage tasks
   step       Manage steps
+  shell      Run commands inside managed containers
   serve      Start the API server
   help       Show this help message
 
@@ -21,9 +22,26 @@ Use "task-sync [command] --help" for more information about a command.
 	fmt.Println(helpText)
 }
 
+// PrintShellHelp prints help for the shell command
+func PrintShellHelp() {
+	helpText := `Run a command inside a managed container via the shell broker.
+
+Usage:
+  task-sync shell CONTAINER COMMAND [ARGS...]
+
+Arguments:
+  CONTAINER    Name of the docker container to target (e.g. original, golden, solution1)
+  COMMAND      Command to run inside the container (with optional arguments)
+
+Examples:
+  task-sync shell solution1 ls -la
+  task-sync shell original git status`
+	fmt.Println(helpText)
+}
+
 // PrintStepOriginalHelp prints help for the step original command
 func PrintStepOriginalHelp() {
-    helpText := `Run a specific rubric_shell step in Original-only mode.
+	helpText := `Run a specific rubric_shell step in Original-only mode.
 
 Usage:
   task-sync step original STEP_ID [--force]
@@ -41,7 +59,7 @@ Examples:
 
   # Force re-run, ignoring up-to-date checks
   task-sync step original 42 --force`
-    fmt.Println(helpText)
+	fmt.Println(helpText)
 }
 
 // PrintMigrateHelp prints help for the migrate command
@@ -268,12 +286,12 @@ Examples:
 
   # Show this help message
   task-sync task delete --help`
-    fmt.Println(helpText)
+	fmt.Println(helpText)
 }
 
 // PrintStepGoldenHelp prints help for the step golden command
 func PrintStepGoldenHelp() {
-    helpText := `Run a specific rubric_shell step in Golden-only mode.
+	helpText := `Run a specific rubric_shell step in Golden-only mode.
 
 Usage:
   task-sync step golden STEP_ID [--force]
@@ -291,12 +309,12 @@ Examples:
 
   # Force re-run, ignoring up-to-date checks
   task-sync step golden 42 --force`
-    fmt.Println(helpText)
+	fmt.Println(helpText)
 }
 
 // PrintTaskEditHelp prints help for the task edit command
 func PrintTaskEditHelp() {
-    helpText := `Edit a task's details.
+	helpText := `Edit a task's details.
 
 Usage:
   task-sync task edit TASK_ID [--set KEY=JSON]... [--unset KEY]...
@@ -363,7 +381,7 @@ Use "task-sync task <command> --help" for more information about a command.
 }
 
 func PrintTaskEnableHelp() {
-    helpText := `Enable a task by setting its status to 'active'.
+	helpText := `Enable a task by setting its status to 'active'.
 
 Usage:
   task-sync task enable TASK_ID
@@ -373,11 +391,11 @@ Arguments:
 
 Examples:
   task-sync task enable 12`
-    fmt.Println(helpText)
+	fmt.Println(helpText)
 }
 
 func PrintTaskDisableHelp() {
-    helpText := `Disable a task by setting its status to 'disabled'.
+	helpText := `Disable a task by setting its status to 'disabled'.
 
 Usage:
   task-sync task disable TASK_ID
@@ -387,7 +405,7 @@ Arguments:
 
 Examples:
   task-sync task disable 7`
-    fmt.Println(helpText)
+	fmt.Println(helpText)
 }
 
 // PrintTaskRunIDHelp prints help for the task run command

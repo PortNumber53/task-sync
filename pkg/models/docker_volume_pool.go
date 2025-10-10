@@ -31,16 +31,13 @@ func RunDockerVolumePoolStep(db *sql.DB, stepExec *StepExec, logger *log.Logger)
 	// Get task settings to access app_folder and docker.image_tag, with nil DB guard for tests
 	var taskSettings TaskSettings
 	if db == nil {
-		// Test context: avoid DB usage. Do not rely on step.container_folder.
-		// Do not hardcode app_folder here; it must come from tasks.settings.app_folder.
-		// Leave taskSettings.AppFolder empty so downstream logic or callers must provide it.
-	} else {
-		ts, err := GetTaskSettings(db, stepExec.TaskID)
-		if err != nil {
-			return fmt.Errorf("failed to get task settings: %w", err)
-		}
-		taskSettings = *ts
+		return fmt.Errorf("task settings required: non-nil DB expected")
 	}
+	ts, err := GetTaskSettings(db, stepExec.TaskID)
+	if err != nil {
+		return fmt.Errorf("failed to get task settings: %w", err)
+	}
+	taskSettings = *ts
 
 	// Ensure image tag is sourced from task settings when available
 	if taskSettings.Docker.ImageTag != "" {

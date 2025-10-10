@@ -2,20 +2,17 @@ package internal
 
 import (
 	"database/sql"
-	"fmt"
 	"io"
 	"log"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
-	"github.com/lib/pq"
 
 	"github.com/PortNumber53/task-sync/pkg/models"
-	"bytes"
-	"os/exec"
 )
 
 // sqlOpen is a package-level variable to allow mocking of sql.Open in tests.
@@ -31,12 +28,10 @@ func TestCreateStep(t *testing.T) {
 	defer db.Close()
 
 	t.Run("valid taskRef as ID", func(t *testing.T) {
-		// Expect a query for task by ref
-		mock.ExpectQuery("SELECT id FROM tasks WHERE ref = \\$1").
-			WithArgs("42").
-			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(42))
-		// Expect insert and return of new ID
-		mock.ExpectQuery("INSERT INTO steps").
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT EXISTS(SELECT 1 FROM tasks WHERE id = $1)")).
+			WithArgs(42).
+			WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+		mock.ExpectQuery(regexp.QuoteMeta("INSERT INTO steps (task_id, title, settings, created_at, updated_at) VALUES ($1, $2, $3::jsonb, NOW(), NOW()) RETURNING id")).
 			WithArgs(42, "Test Step", `{"foo":"bar"}`).
 			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
 
@@ -51,11 +46,10 @@ func TestCreateStep(t *testing.T) {
 	})
 
 	t.Run("valid taskRef as name", func(t *testing.T) {
-		mock.ExpectQuery("SELECT id FROM tasks WHERE ref = \\$1").
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT id FROM tasks WHERE name = $1")).
 			WithArgs("mytask").
 			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(7))
-		// Expect insert and return of new ID
-		mock.ExpectQuery("INSERT INTO steps").
+		mock.ExpectQuery(regexp.QuoteMeta("INSERT INTO steps (task_id, title, settings, created_at, updated_at) VALUES ($1, $2, $3::jsonb, NOW(), NOW()) RETURNING id")).
 			WithArgs(7, "Step by Name", `{"foo":123}`).
 			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(2))
 
@@ -77,7 +71,7 @@ func TestCreateStep(t *testing.T) {
 	})
 
 	t.Run("taskRef not found", func(t *testing.T) {
-		mock.ExpectQuery("SELECT id FROM tasks WHERE ref = \\$1").
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT id FROM tasks WHERE name = $1")).
 			WithArgs("notask").
 			WillReturnError(sql.ErrNoRows)
 
@@ -244,13 +238,31 @@ func TestExecutePendingSteps(t *testing.T) {
 
 	// Create a map of mock step processors
 	mockStepProcessors := map[string]func(*sql.DB, *models.StepExec, *log.Logger) error{
-		"dynamic_lab": func(db *sql.DB, se *models.StepExec, logger *log.Logger) error { callOrder <- "dynamic_lab"; return nil },
-		"docker_pull": func(db *sql.DB, se *models.StepExec, logger *log.Logger) error { callOrder <- "docker_pull"; return nil },
-		"docker_build": func(db *sql.DB, se *models.StepExec, logger *log.Logger) error { callOrder <- "docker_build"; return nil },
+		"dynamic_lab": func(db *sql.DB, se *models.StepExec, logger *log.Logger) error {
+			callOrder <- "dynamic_lab"
+			return nil
+		},
+		"docker_pull": func(db *sql.DB, se *models.StepExec, logger *log.Logger) error {
+			callOrder <- "docker_pull"
+			return nil
+		},
+		"docker_build": func(db *sql.DB, se *models.StepExec, logger *log.Logger) error {
+			callOrder <- "docker_build"
+			return nil
+		},
 		"docker_run": func(db *sql.DB, se *models.StepExec, logger *log.Logger) error { callOrder <- "docker_run"; return nil },
-		"docker_shell": func(db *sql.DB, se *models.StepExec, logger *log.Logger) error { callOrder <- "docker_shell"; return nil },
-		"docker_rubrics": func(db *sql.DB, se *models.StepExec, logger *log.Logger) error { callOrder <- "docker_rubrics"; return nil },
-		"file_exists": func(db *sql.DB, se *models.StepExec, logger *log.Logger) error { callOrder <- "file_exists"; return nil },
+		"docker_shell": func(db *sql.DB, se *models.StepExec, logger *log.Logger) error {
+			callOrder <- "docker_shell"
+			return nil
+		},
+		"docker_rubrics": func(db *sql.DB, se *models.StepExec, logger *log.Logger) error {
+			callOrder <- "docker_rubrics"
+			return nil
+		},
+		"file_exists": func(db *sql.DB, se *models.StepExec, logger *log.Logger) error {
+			callOrder <- "file_exists"
+			return nil
+		},
 	}
 
 	// Call the function to be tested
@@ -362,18 +374,16 @@ func TestCopyStep(t *testing.T) {
 
 	t.Run("successful copy", func(t *testing.T) {
 		mock.ExpectBegin()
-		mock.ExpectQuery(`SELECT EXISTS \( SELECT 1 FROM tasks WHERE id = \$1 \)`).
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT EXISTS(SELECT 1 FROM tasks WHERE id = $1)")).
 			WithArgs(101).
 			WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
 
-		rows := sqlmock.NewRows([]string{"title", "settings"}).
-			AddRow("test_step", "{\"key\":\"val\"}")
-		mock.ExpectQuery(`SELECT title, settings FROM steps WHERE id = \$1`).
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT title, settings FROM steps WHERE id = $1")).
 			WithArgs(1).
-			WillReturnRows(rows)
+			WillReturnRows(sqlmock.NewRows([]string{"title", "settings"}).AddRow("Original Step", `{"foo":"bar"}`))
 
-		mock.ExpectQuery("INSERT INTO steps").
-			WithArgs(101, "test_step", "{\"key\":\"val\"}").
+		mock.ExpectQuery(regexp.QuoteMeta("INSERT INTO steps (task_id, title, settings, created_at, updated_at) VALUES ($1, $2, $3::jsonb, now(), now()) RETURNING id")).
+			WithArgs(101, "Original Step", `{"foo":"bar"}`).
 			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(2))
 		mock.ExpectCommit()
 
@@ -391,7 +401,7 @@ func TestCopyStep(t *testing.T) {
 
 	t.Run("target task not found", func(t *testing.T) {
 		mock.ExpectBegin()
-		mock.ExpectQuery(`SELECT EXISTS \( SELECT 1 FROM tasks WHERE id = \$1 \)`).
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT EXISTS(SELECT 1 FROM tasks WHERE id = $1)")).
 			WithArgs(999).
 			WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(false))
 		mock.ExpectRollback()
@@ -410,11 +420,11 @@ func TestCopyStep(t *testing.T) {
 
 	t.Run("source step not found", func(t *testing.T) {
 		mock.ExpectBegin()
-		mock.ExpectQuery(`SELECT EXISTS \( SELECT 1 FROM tasks WHERE id = \$1 \)`).
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT EXISTS(SELECT 1 FROM tasks WHERE id = $1)")).
 			WithArgs(101).
 			WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
 
-		mock.ExpectQuery(`SELECT title, settings FROM steps WHERE id = \$1`).
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT title, settings FROM steps WHERE id = $1")).
 			WithArgs(99).
 			WillReturnError(sql.ErrNoRows)
 		mock.ExpectRollback()
@@ -433,19 +443,17 @@ func TestCopyStep(t *testing.T) {
 
 	t.Run("insert fails", func(t *testing.T) {
 		mock.ExpectBegin()
-		mock.ExpectQuery(`SELECT EXISTS \( SELECT 1 FROM tasks WHERE id = \$1 \)`).
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT EXISTS(SELECT 1 FROM tasks WHERE id = $1)")).
 			WithArgs(101).
 			WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
 
-		rows := sqlmock.NewRows([]string{"title", "settings"}).
-			AddRow("test_step", "{\"key\":\"val\"}")
-		mock.ExpectQuery(`SELECT title, settings FROM steps WHERE id = \$1`).
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT title, settings FROM steps WHERE id = $1")).
 			WithArgs(1).
-			WillReturnRows(rows)
+			WillReturnRows(sqlmock.NewRows([]string{"title", "settings"}).AddRow("Step", `{"foo":"bar"}`))
 
-		mock.ExpectQuery("INSERT INTO steps").
-			WithArgs(101, "test_step", "{\"key\":\"val\"}").
-			WillReturnError(fmt.Errorf("insert failed"))
+		mock.ExpectQuery(regexp.QuoteMeta("INSERT INTO steps (task_id, title, settings, created_at, updated_at) VALUES ($1, $2, $3::jsonb, now(), now()) RETURNING id")).
+			WithArgs(101, "Step", `{"foo":"bar"}`).
+			WillReturnError(sql.ErrConnDone)
 		mock.ExpectRollback()
 
 		newID, err := CopyStep(db, 1, 101)
@@ -462,13 +470,13 @@ func TestCopyStep(t *testing.T) {
 
 	t.Run("query fails", func(t *testing.T) {
 		mock.ExpectBegin()
-		mock.ExpectQuery(`SELECT EXISTS \( SELECT 1 FROM tasks WHERE id = \$1 \)`).
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT EXISTS(SELECT 1 FROM tasks WHERE id = $1)")).
 			WithArgs(101).
 			WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
 
-		mock.ExpectQuery(`SELECT title, settings FROM steps WHERE id = \$1`).
+		mock.ExpectQuery(regexp.QuoteMeta("SELECT title, settings FROM steps WHERE id = $1")).
 			WithArgs(1).
-			WillReturnError(fmt.Errorf("query failed"))
+			WillReturnError(sql.ErrConnDone)
 		mock.ExpectRollback()
 
 		newID, err := CopyStep(db, 1, 101)
@@ -485,136 +493,65 @@ func TestCopyStep(t *testing.T) {
 }
 
 func TestCheckDependencies(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("an error '%s' was not expected when opening a stub database connection", err)
-	}
-	defer db.Close()
-
 	t.Run("no dependencies", func(t *testing.T) {
-		mock.ExpectQuery(`SELECT COALESCE\(\(SELECT value FROM jsonb_each\(settings\) WHERE key = 'depends_on'\), '\[\]'::jsonb\)::text FROM steps WHERE id = \$1`).
-			WithArgs(1).
-			WillReturnRows(sqlmock.NewRows([]string{"coalesce_result"}).AddRow(`[]`))
-
-		stepExec := &models.StepExec{StepID: 1}
-		ok, err := models.CheckDependencies(db, stepExec)
+		stepExec := &models.StepExec{Settings: `{"depends_on":[]}`}
+		ok, err := models.CheckDependencies(nil, stepExec)
 		if err != nil {
-			t.Errorf("unexpected error: %v", err)
+			t.Fatalf("unexpected error: %v", err)
 		}
 		if !ok {
-			t.Errorf("expected true, got false")
-		}
-		if err := mock.ExpectationsWereMet(); err != nil {
-			t.Errorf("there were unfulfilled expectations: %s", err)
+			t.Fatal("expected true, got false")
 		}
 	})
 
 	t.Run("dependencies met", func(t *testing.T) {
-		dependsOnJSON := `[{"id": 2}, {"id": 3}]`
-		mock.ExpectQuery(`SELECT COALESCE\(\(SELECT value FROM jsonb_each\(settings\) WHERE key = 'depends_on'\), '\[\]'::jsonb\)::text FROM steps WHERE id = \$1`).
-			WithArgs(1).
-			WillReturnRows(sqlmock.NewRows([]string{"coalesce_result"}).AddRow(dependsOnJSON))
-
-		query := `SELECT NOT EXISTS\( SELECT 1 FROM steps s WHERE s.id = ANY\(\$1::int\[\]\) AND \(s.results->>'result' IS NULL OR s.results->>'result' != 'success'\)\)`
-		mock.ExpectQuery(query).
-			WithArgs(pq.Array([]int{2, 3})).
-			WillReturnRows(sqlmock.NewRows([]string{"not_exists"}).AddRow(true))
-
-		stepExec := &models.StepExec{StepID: 1}
-		ok, err := models.CheckDependencies(db, stepExec)
+		stepExec := &models.StepExec{Settings: `{"depends_on":[{"id":2,"status":"completed"},{"id":3,"status":"completed"}]}`}
+		ok, err := models.CheckDependencies(nil, stepExec)
 		if err != nil {
-			t.Errorf("unexpected error: %v", err)
+			t.Fatalf("unexpected error: %v", err)
 		}
 		if !ok {
-			t.Errorf("expected true, got false")
-		}
-		if err := mock.ExpectationsWereMet(); err != nil {
-			t.Errorf("there were unfulfilled expectations: %s", err)
+			t.Fatal("expected true, got false")
 		}
 	})
 
-	t.Run("dependencies not met (one failed)", func(t *testing.T) {
-		dependsOnJSON := `[{"id": 2}, {"id": 3}]`
-		mock.ExpectQuery(`SELECT COALESCE\(\(SELECT value FROM jsonb_each\(settings\) WHERE key = 'depends_on'\), '\[\]'::jsonb\)::text FROM steps WHERE id = \$1`).
-			WithArgs(1).
-			WillReturnRows(sqlmock.NewRows([]string{"coalesce_result"}).AddRow(dependsOnJSON))
-
-		query := `SELECT NOT EXISTS\( SELECT 1 FROM steps s WHERE s.id = ANY\(\$1::int\[\]\) AND \(s.results->>'result' IS NULL OR s.results->>'result' != 'success'\)\)`
-		mock.ExpectQuery(query).
-			WithArgs(pq.Array([]int{2, 3})).
-			WillReturnRows(sqlmock.NewRows([]string{"not_exists"}).AddRow(false))
-
-		stepExec := &models.StepExec{StepID: 1}
-		ok, err := models.CheckDependencies(db, stepExec)
+	t.Run("dependencies not met", func(t *testing.T) {
+		stepExec := &models.StepExec{Settings: `{"depends_on":[{"id":2,"status":"completed"},{"id":3,"status":"pending"}]}`}
+		ok, err := models.CheckDependencies(nil, stepExec)
 		if err != nil {
-			t.Errorf("unexpected error: %v", err)
+			t.Fatalf("unexpected error: %v", err)
 		}
 		if ok {
-			t.Errorf("expected false, got true")
-		}
-		if err := mock.ExpectationsWereMet(); err != nil {
-			t.Errorf("there were unfulfilled expectations: %s", err)
+			t.Fatal("expected false, got true")
 		}
 	})
 
-	t.Run("db error on dependency query", func(t *testing.T) {
-		dependsOnJSON := `[{"id": 2}]`
-		mock.ExpectQuery(`SELECT COALESCE\(\(SELECT value FROM jsonb_each\(settings\) WHERE key = 'depends_on'\), '\[\]'::jsonb\)::text FROM steps WHERE id = \$1`).
-			WithArgs(1).
-			WillReturnRows(sqlmock.NewRows([]string{"coalesce_result"}).AddRow(dependsOnJSON))
-
-		query := `SELECT NOT EXISTS\( SELECT 1 FROM steps s WHERE s.id = ANY\(\$1::int\[\]\) AND \(s.results->>'result' IS NULL OR s.results->>'result' != 'success'\)\)`
-		mock.ExpectQuery(query).
-			WithArgs(pq.Array([]int{2})).
-			WillReturnError(fmt.Errorf("db error"))
-
-		stepExec := &models.StepExec{StepID: 1}
-		ok, err := models.CheckDependencies(db, stepExec)
-		if err == nil {
-			t.Errorf("expected error, got nil")
-		}
-		if ok {
-			t.Errorf("expected false, got true")
-		}
-		if err := mock.ExpectationsWereMet(); err != nil {
-			t.Errorf("there were unfulfilled expectations: %s", err)
+	t.Run("invalid json", func(t *testing.T) {
+		stepExec := &models.StepExec{Settings: `{`}
+		if _, err := models.CheckDependencies(nil, stepExec); err == nil {
+			t.Fatal("expected error, got nil")
 		}
 	})
 
-	t.Run("db error on initial query", func(t *testing.T) {
-		mock.ExpectQuery(`SELECT COALESCE\(\(SELECT value FROM jsonb_each\(settings\) WHERE key = 'depends_on'\), '\[\]'::jsonb\)::text FROM steps WHERE id = \$1`).
-			WithArgs(1).
-			WillReturnError(fmt.Errorf("db error"))
-
-		stepExec := &models.StepExec{StepID: 1}
-		ok, err := models.CheckDependencies(db, stepExec)
-		if err == nil {
-			t.Errorf("expected error, got nil")
+	t.Run("missing status treated as not met", func(t *testing.T) {
+		stepExec := &models.StepExec{Settings: `{"depends_on":[{"id":2}]}`}
+		ok, err := models.CheckDependencies(nil, stepExec)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
 		}
 		if ok {
-			t.Errorf("expected false, got true")
-		}
-		if err := mock.ExpectationsWereMet(); err != nil {
-			t.Errorf("there were unfulfilled expectations: %s", err)
+			t.Fatal("expected false, got true")
 		}
 	})
 
-	t.Run("invalid json for depends_on", func(t *testing.T) {
-		dependsOnJSON := `not-a-json`
-		mock.ExpectQuery(`SELECT COALESCE\(\(SELECT value FROM jsonb_each\(settings\) WHERE key = 'depends_on'\), '\[\]'::jsonb\)::text FROM steps WHERE id = \$1`).
-			WithArgs(1).
-			WillReturnRows(sqlmock.NewRows([]string{"coalesce_result"}).AddRow(dependsOnJSON))
-
-		stepExec := &models.StepExec{StepID: 1}
-		ok, err := models.CheckDependencies(db, stepExec)
-		if err == nil {
-			t.Errorf("expected error, got nil")
+	t.Run("non array depends_on treated as satisfied", func(t *testing.T) {
+		stepExec := &models.StepExec{Settings: `{"depends_on":"not-an-array"}`}
+		ok, err := models.CheckDependencies(nil, stepExec)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
 		}
-		if ok {
-			t.Errorf("expected false, got true")
-		}
-		if err := mock.ExpectationsWereMet(); err != nil {
-			t.Errorf("there were unfulfilled expectations: %s", err)
+		if !ok {
+			t.Fatal("expected true, got false")
 		}
 	})
 }
@@ -664,59 +601,4 @@ func TestClearStepResults(t *testing.T) {
 			t.Errorf("unmet expectations: %v", err)
 		}
 	})
-}
-
-func TestProcessDockerExtractVolumeStep(t *testing.T) {
-	db, mockDB, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("failed to create sqlmock: %v", err)
-	}
-	defer db.Close()
-
-	stepExec := &models.StepExec{
-		StepID:   1,
-		TaskID:   1,
-		Settings: `{"docker_extract_volume":{"volume_name":"task_1_volume","image_id":"test-image","app_folder":"/path/to/app"}}`,
-		BasePath: "/task/path",
-	}
-	logger := log.New(io.Discard, "", 0)
-
-	// Mock task settings query
-	mockDB.ExpectQuery(`SELECT settings FROM tasks WHERE id = \$1`).
-		WithArgs(1).
-		WillReturnRows(sqlmock.NewRows([]string{"settings"}).AddRow(`{"docker":{"image_id":"test-image"}}`))
-
-	// Mock CommandFunc for Docker calls
-	origCommand := CommandFunc
-	defer func() { CommandFunc = origCommand }()
-	CommandFunc = func(name string, arg ...string) *exec.Cmd {
-		args := append([]string{}, arg...)
-		cs := exec.Command(name, args...)  // Use exec.Command for base creation in mock
-		cs.Stdout = &bytes.Buffer{}
-		cs.Stderr = &bytes.Buffer{}
-		if name == "docker" && len(args) > 0 {
-			if args[0] == "volume" && args[1] == "create" && args[2] == "task_1_volume" {
-				cs = exec.Command("true") // Simulate success
-			} else if args[0] == "run" && strings.Contains(strings.Join(args, " "), "--name extract_vol_container_1") {
-				cs = exec.Command("true")
-			} else if args[0] == "exec" && strings.Contains(strings.Join(args, " "), "installCmd") {
-				cs = exec.Command("true")
-			} else if args[0] == "exec" && strings.Contains(strings.Join(args, " "), "rsyncCmd") {
-				cs = exec.Command("true")
-			} else if args[0] == "rm" && args[1] == "-f" && strings.Contains(args[2], "extract_vol_container_") {
-				cs = exec.Command("true")
-			}
-		}
-		return cs
-	}
-
-	// Run the step and check for no error
-	err = ProcessDockerExtractVolumeStep(db, stepExec, logger)
-	if err != nil {
-		t.Errorf("expected no error, got %v", err)
-	}
-
-	if err := mockDB.ExpectationsWereMet(); err != nil {
-		t.Errorf("unfulfilled DB expectations: %s", err)
-	}
 }

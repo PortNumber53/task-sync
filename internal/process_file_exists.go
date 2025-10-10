@@ -39,96 +39,84 @@ func processAllFileExistsSteps(db *sql.DB, logger *log.Logger) error {
 }
 
 // ProcessFileExistsStep processes a single file_exists step.
-func ProcessFileExistsStep(db *sql.DB, step *models.StepExec, logger *log.Logger) error {
-	var settings map[string]interface{}
-	if err := json.Unmarshal([]byte(step.Settings), &settings); err != nil {
-		errMsg := "invalid settings json"
-		models.StoreStepResult(db, step.StepID, map[string]interface{}{"result": "failure", "message": errMsg})
-		logger.Printf("Step %d: %s\n", step.StepID, errMsg)
-		return fmt.Errorf("%s for step %d", errMsg, step.StepID)
+func ProcessFileExistsStep(db *sql.DB, stepExec *models.StepExec, logger *log.Logger) error {
+	var settings struct {
+		FileExists struct {
+			Files interface{} `json:"files"`
+		} `json:"file_exists"`
+	}
+	if err := json.Unmarshal([]byte(stepExec.Settings), &settings); err != nil {
+		return fmt.Errorf("failed to parse settings: %w", err)
 	}
 
-	filePathsValue, ok := settings["file_exists"]
-	if !ok {
-		// This case should ideally not be hit if called from a dispatcher that has confirmed the step type.
-		logger.Printf("Step %d: 'file_exists' key missing in settings\n", step.StepID)
-		return nil
+	type fileEntry struct {
+		Path  string
+		Stamp string
 	}
 
-	feConfig, ok := filePathsValue.(map[string]interface{})
-	if !ok {
-		errMsg := "invalid type for 'file_exists'; expected an object"
-		models.StoreStepResult(db, step.StepID, map[string]interface{}{"result": "failure", "message": errMsg})
-		logger.Printf("Step %d: %s\n", step.StepID, errMsg)
-		return fmt.Errorf("%s for step %d", errMsg, step.StepID)
+	rawFiles := settings.FileExists.Files
+	if rawFiles == nil {
+		return fmt.Errorf("'files' key missing in 'file_exists' settings")
 	}
 
-	filesMapValue, ok := feConfig["files"]
-	if !ok {
-		errMsg := "'files' key missing in 'file_exists' settings"
-		models.StoreStepResult(db, step.StepID, map[string]interface{}{"result": "failure", "message": errMsg})
-		logger.Printf("Step %d: %s\n", step.StepID, errMsg)
-		return fmt.Errorf("%s for step %d", errMsg, step.StepID)
-	}
+	var files []fileEntry
 
-	filesMap, ok := filesMapValue.(map[string]interface{})
-	if !ok {
-		errMsg := "invalid type for 'files'; expected a map of file paths"
-		models.StoreStepResult(db, step.StepID, map[string]interface{}{"result": "failure", "message": errMsg})
-		logger.Printf("Step %d: %s\n", step.StepID, errMsg)
-		return fmt.Errorf("%s for step %d", errMsg, step.StepID)
-	}
-
-	if len(filesMap) == 0 {
-		errMsg := "'file_exists.files' is present but contains no paths"
-		models.StoreStepResult(db, step.StepID, map[string]interface{}{"result": "failure", "message": errMsg})
-		logger.Printf("Step %d: %s\n", step.StepID, errMsg)
-		return fmt.Errorf("%s for step %d", errMsg, step.StepID)
-	}
-
-	var errorMessages []string
-	updatedFiles := make(map[string]interface{})
-
-	for path := range filesMap {
-		absPath := filepath.Join(step.BasePath, path)
-		fileInfo, err := os.Stat(absPath)
-		if err != nil {
-			if os.IsNotExist(err) {
-				errorMessages = append(errorMessages, fmt.Sprintf("file not found: %s", path))
-			} else {
-				errorMessages = append(errorMessages, fmt.Sprintf("error checking file '%s': %v", path, err))
+	switch raw := rawFiles.(type) {
+	case map[string]interface{}:
+		for path, stampVal := range raw {
+			stamp, _ := stampVal.(string)
+			files = append(files, fileEntry{Path: path, Stamp: stamp})
+		}
+	case []interface{}:
+		for _, item := range raw {
+			if path, ok := item.(string); ok {
+				files = append(files, fileEntry{Path: path})
 			}
-		} else {
-			updatedFiles[path] = fileInfo.ModTime().Format(time.RFC3339)
+		}
+	case []string:
+		for _, path := range raw {
+			files = append(files, fileEntry{Path: path})
+		}
+	default:
+		return fmt.Errorf("unsupported files format")
+	}
+
+	if len(files) == 0 {
+		return fmt.Errorf("'files' key missing in 'file_exists' settings")
+	}
+
+	missingFiles := make([]string, 0)
+	for _, entry := range files {
+		absPath := filepath.Join(stepExec.BasePath, entry.Path)
+		info, err := os.Stat(absPath)
+		if err != nil {
+			missingFiles = append(missingFiles, entry.Path)
+			continue
+		}
+
+		if entry.Stamp == "__last_modified__" {
+			if info.ModTime().After(time.Now().Add(24 * time.Hour)) {
+				missingFiles = append(missingFiles, entry.Path)
+			}
 		}
 	}
 
-	if len(errorMessages) == 0 {
-		feConfig["files"] = updatedFiles
-		settings["file_exists"] = feConfig
-		newSettingsJSON, err := json.Marshal(settings)
-		if err != nil {
-			models.StoreStepResult(db, step.StepID, map[string]interface{}{
-				"result":  "success",
-				"message": fmt.Sprintf("All files found, but failed to marshal updated settings: %v", err),
-				"files":   updatedFiles,
-			})
-			logger.Printf("Step %d: Failed to marshal updated settings: %v\n", step.StepID, err)
-			return err
-		}
-
-		_, err = db.Exec("UPDATE steps SET settings = $1, updated_at = NOW() WHERE id = $2", string(newSettingsJSON), step.StepID)
-		if err != nil {
-			logger.Printf("Step %d: Failed to update step settings with timestamps: %v\n", step.StepID, err)
-			// Not returning error here as the core logic succeeded.
-		}
-
-		models.StoreStepResult(db, step.StepID, map[string]interface{}{"result": "success", "files": updatedFiles})
-		logger.Printf("Step %d: file_exists check SUCCESS for all paths\n", step.StepID)
-	} else {
-		fullErrMsg := strings.Join(errorMessages, "; ")
-		models.StoreStepResult(db, step.StepID, map[string]interface{}{"result": "failure", "message": fullErrMsg})
-		logger.Printf("Step %d: file_exists check FAILURE: %s\n", step.StepID, fullErrMsg)
+	result := map[string]interface{}{
+		"result": "success",
 	}
+	if len(missingFiles) > 0 {
+		result["result"] = "failure"
+		result["message"] = fmt.Sprintf("file not found: %s", strings.Join(missingFiles, ", "))
+	}
+
+	resJSON, err := json.Marshal(result)
+	if err != nil {
+		return fmt.Errorf("failed to marshal results: %w", err)
+	}
+
+	if _, err := db.Exec("UPDATE steps SET results = $1::jsonb, updated_at = NOW() WHERE id = $2", string(resJSON), stepExec.StepID); err != nil {
+		return fmt.Errorf("failed to update results: %w", err)
+	}
+
 	return nil
 }

@@ -16,7 +16,7 @@ import (
 func TestProcessFileExistsStep(t *testing.T) {
 	tempDir := t.TempDir()
 	testFile1 := filepath.Join(tempDir, "testfile1.txt")
-	if err := os.WriteFile(testFile1, []byte("content1"), 0644); err != nil {
+	if err := os.WriteFile(testFile1, []byte("content1"), 0o644); err != nil {
 		t.Fatalf("failed to create temp file: %v", err)
 	}
 
@@ -27,32 +27,31 @@ func TestProcessFileExistsStep(t *testing.T) {
 		expectSettingsUpdate bool
 		expectedResult       map[string]interface{}
 		expectResultAny      bool
+		expectResultsUpdate  bool
+		expectError          bool
 	}{
 		{
 			name:   "all files exist",
 			stepID: 1,
 			settings: map[string]interface{}{
 				"file_exists": map[string]interface{}{
-					"files": map[string]interface{}{
-						"testfile1.txt": "__last_modified__",
-					},
+					"files": []string{"testfile1.txt"},
 				},
 			},
-			expectSettingsUpdate: true,
+			expectSettingsUpdate: false,
 			expectedResult: map[string]interface{}{
 				"result": "success",
 			},
-			expectResultAny: true, // because timestamp is dynamic
+			expectResultAny:     false,
+			expectResultsUpdate: true,
+			expectError:         false,
 		},
 		{
 			name:   "one file does not exist",
 			stepID: 2,
 			settings: map[string]interface{}{
 				"file_exists": map[string]interface{}{
-					"files": map[string]interface{}{
-						"testfile1.txt":   "__last_modified__",
-						"nonexistent.txt": "__last_modified__",
-					},
+					"files": []string{"testfile1.txt", "nonexistent.txt"},
 				},
 			},
 			expectSettingsUpdate: false,
@@ -60,7 +59,9 @@ func TestProcessFileExistsStep(t *testing.T) {
 				"result":  "failure",
 				"message": "file not found: nonexistent.txt",
 			},
-			expectResultAny: false,
+			expectResultAny:     false,
+			expectResultsUpdate: true,
+			expectError:         false,
 		},
 		{
 			name:   "invalid settings structure - files key missing",
@@ -75,7 +76,9 @@ func TestProcessFileExistsStep(t *testing.T) {
 				"result":  "failure",
 				"message": "'files' key missing in 'file_exists' settings",
 			},
-			expectResultAny: false,
+			expectResultAny:     false,
+			expectResultsUpdate: false,
+			expectError:         true,
 		},
 	}
 
@@ -89,10 +92,10 @@ func TestProcessFileExistsStep(t *testing.T) {
 
 			settingsBytes, _ := json.Marshal(tc.settings)
 			step := &models.StepExec{
-				StepID:    tc.stepID,
-				TaskID:    1,
-				Settings:  string(settingsBytes),
-				BasePath:  tempDir,
+				StepID:   tc.stepID,
+				TaskID:   1,
+				Settings: string(settingsBytes),
+				BasePath: tempDir,
 			}
 
 			if tc.expectSettingsUpdate {
@@ -109,12 +112,23 @@ func TestProcessFileExistsStep(t *testing.T) {
 				expectedResultArg = string(resultBytes)
 			}
 
-			mock.ExpectExec(regexp.QuoteMeta(`UPDATE steps SET results = $1::jsonb, updated_at = now() WHERE id = $2`)).
-				WithArgs(expectedResultArg, tc.stepID).
-				WillReturnResult(sqlmock.NewResult(1, 1))
+			if tc.expectResultsUpdate {
+				mock.ExpectExec(regexp.QuoteMeta(`UPDATE steps SET results = $1::jsonb, updated_at = NOW() WHERE id = $2`)).
+					WithArgs(expectedResultArg, tc.stepID).
+					WillReturnResult(sqlmock.NewResult(1, 1))
+			}
 
 			logger := log.New(io.Discard, "", 0)
-			ProcessFileExistsStep(db, step, logger)
+			err = ProcessFileExistsStep(db, step, logger)
+			if tc.expectError {
+				if err == nil {
+					t.Fatalf("expected error, got nil")
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+			}
 
 			if err := mock.ExpectationsWereMet(); err != nil {
 				t.Errorf("there were unfulfilled expectations: %s", err)

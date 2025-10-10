@@ -1,6 +1,27 @@
 [build]
   cmd = "go build -o ./tmp/main ./main.go"
   rerun = true
+  exclude_dir = [
+    "volume_golden",
+    "original",
+    "test_ansible",
+    "test_held_out_tests",
+    "volume_solution1",
+    "volume_solution2",
+    "volume_solution3",
+    "volume_solution4"
+  ]
+  exclude_regex = [
+    "^volume_solution.*",
+    "^solution.*\\.patch$",
+    "^golden.*\\.patch$",
+    "^report.*\\.json$",
+    "^rubrics\\.json$",
+    "^rubrics\\.mhtml$",
+    "^held_out_tests\\.patch$",
+    "^pre_patch\\.patch$",
+    "^repo\\.tar\\.gz$"
+  ]
 
 [log]
   color = "auto"

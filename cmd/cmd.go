@@ -257,6 +257,10 @@ func HandleTask() {
 			helpPkg.PrintTaskEditHelp()
 		case "list":
 			helpPkg.PrintTasksListHelp()
+		case "enable":
+			helpPkg.PrintTaskEnableHelp()
+		case "disable":
+			helpPkg.PrintTaskDisableHelp()
 		default:
 			helpPkg.PrintTaskHelp()
 		}
@@ -285,6 +289,32 @@ func HandleTask() {
 		HandleTaskEdit(db)
 	case "list":
 		HandleTaskList()
+	case "enable":
+		pgURL, err := internal.GetPgURLFromEnv()
+		if err != nil {
+			fmt.Printf("Database configuration error: %v\n", err)
+			os.Exit(1)
+		}
+		db, err := sql.Open("postgres", pgURL)
+		if err != nil {
+			fmt.Printf("Database connection error: %v\n", err)
+			os.Exit(1)
+		}
+		defer db.Close()
+		HandleTaskEnable(db)
+	case "disable":
+		pgURL, err := internal.GetPgURLFromEnv()
+		if err != nil {
+			fmt.Printf("Database configuration error: %v\n", err)
+			os.Exit(1)
+		}
+		db, err := sql.Open("postgres", pgURL)
+		if err != nil {
+			fmt.Printf("Database connection error: %v\n", err)
+			os.Exit(1)
+		}
+		defer db.Close()
+		HandleTaskDisable(db)
 	case "run":
 		pgURL, err := internal.GetPgURLFromEnv()
 		if err != nil {
@@ -416,84 +446,127 @@ func HandleTaskCreate() {
 }
 
 func HandleTaskEdit(db *sql.DB) {
-    if len(os.Args) < 4 {
-        helpPkg.PrintTaskEditHelp()
-        os.Exit(1)
-    }
-    taskID, err := strconv.Atoi(os.Args[3])
-    if err != nil {
-        fmt.Printf("Error: invalid task ID '%s'.\n", os.Args[3])
-        helpPkg.PrintTaskEditHelp()
-        os.Exit(1)
-    }
+	if len(os.Args) < 4 {
+		helpPkg.PrintTaskEditHelp()
+		os.Exit(1)
+	}
+	taskID, err := strconv.Atoi(os.Args[3])
+	if err != nil {
+		fmt.Printf("Error: invalid task ID '%s'.\n", os.Args[3])
+		helpPkg.PrintTaskEditHelp()
+		os.Exit(1)
+	}
 
-    setOps := make(map[string]string)
-    var unsetOps []string
-    for i := 4; i < len(os.Args); i++ {
-        switch os.Args[i] {
-        case "--set":
-            if i+1 >= len(os.Args) {
-                fmt.Println("Error: --set requires a key=value argument")
-                helpPkg.PrintTaskEditHelp()
-                os.Exit(1)
-            }
-            kv := strings.SplitN(os.Args[i+1], "=", 2)
-            if len(kv) != 2 {
-                fmt.Printf("Error: invalid format for --set, expected key=value, got '%s'\n", os.Args[i+1])
-                helpPkg.PrintTaskEditHelp()
-                os.Exit(1)
-            }
-            setOps[kv[0]] = kv[1]
-            i++
-        case "--unset":
-            if i+1 >= len(os.Args) {
-                fmt.Println("Error: --unset requires a path argument")
-                helpPkg.PrintTaskEditHelp()
-                os.Exit(1)
-            }
-            unsetOps = append(unsetOps, os.Args[i+1])
-            i++
-        }
-    }
+	setOps := make(map[string]string)
+	var unsetOps []string
+	for i := 4; i < len(os.Args); i++ {
+		switch os.Args[i] {
+		case "--set":
+			if i+1 >= len(os.Args) {
+				fmt.Println("Error: --set requires a key=value argument")
+				helpPkg.PrintTaskEditHelp()
+				os.Exit(1)
+			}
+			kv := strings.SplitN(os.Args[i+1], "=", 2)
+			if len(kv) != 2 {
+				fmt.Printf("Error: invalid format for --set, expected key=value, got '%s'\n", os.Args[i+1])
+				helpPkg.PrintTaskEditHelp()
+				os.Exit(1)
+			}
+			setOps[kv[0]] = kv[1]
+			i++
+		case "--unset":
+			if i+1 >= len(os.Args) {
+				fmt.Println("Error: --unset requires a path argument")
+				helpPkg.PrintTaskEditHelp()
+				os.Exit(1)
+			}
+			unsetOps = append(unsetOps, os.Args[i+1])
+			i++
+		}
+	}
 
-    if len(setOps) == 0 && len(unsetOps) == 0 {
-        fmt.Println("Error: at least one --set or --unset flag is required.")
-        helpPkg.PrintTaskEditHelp()
-        os.Exit(1)
-    }
+	if len(setOps) == 0 && len(unsetOps) == 0 {
+		fmt.Println("Error: at least one --set or --unset flag is required.")
+		helpPkg.PrintTaskEditHelp()
+		os.Exit(1)
+	}
 
-    if err := internal.EditTaskFlexible(db, taskID, setOps, unsetOps); err != nil {
-        fmt.Printf("Error editing task: %v\n", err)
-        os.Exit(1)
-    }
-    fmt.Printf("Task %d updated successfully.\n", taskID)
+	if err := internal.EditTaskFlexible(db, taskID, setOps, unsetOps); err != nil {
+		fmt.Printf("Error editing task: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("Task %d updated successfully.\n", taskID)
 }
 
 func HandleTaskList() {
-    if err := internal.ListTasks(); err != nil {
-        fmt.Printf("Error listing tasks: %v\n", err)
-        os.Exit(1)
-    }
+	if err := internal.ListTasks(); err != nil {
+		fmt.Printf("Error listing tasks: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func HandleTaskEnable(db *sql.DB) {
+	if len(os.Args) < 4 {
+		fmt.Println("Error: enable subcommand requires a task ID.")
+		helpPkg.PrintTaskHelp()
+		os.Exit(1)
+	}
+	taskID, err := strconv.Atoi(os.Args[3])
+	if err != nil {
+		fmt.Printf("Error: invalid task ID '%s'. Must be an integer.\n", os.Args[3])
+		exitWithHelp()
+	}
+
+	if err := internal.SetTaskStatus(db, taskID, "active"); err != nil {
+		fmt.Printf("Error enabling task: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("Task %d enabled successfully.\n", taskID)
+}
+
+func HandleTaskDisable(db *sql.DB) {
+	if len(os.Args) < 4 {
+		fmt.Println("Error: disable subcommand requires a task ID.")
+		helpPkg.PrintTaskHelp()
+		os.Exit(1)
+	}
+	taskID, err := strconv.Atoi(os.Args[3])
+	if err != nil {
+		fmt.Printf("Error: invalid task ID '%s'. Must be an integer.\n", os.Args[3])
+		exitWithHelp()
+	}
+
+	if err := internal.SetTaskStatus(db, taskID, "disabled"); err != nil {
+		fmt.Printf("Error disabling task: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("Task %d disabled successfully.\n", taskID)
+}
+
+func exitWithHelp() {
+	helpPkg.PrintTaskHelp()
+	os.Exit(1)
 }
 
 // HandleTaskGolden runs the golden workflow for a given task ID.
 func HandleTaskGolden(db *sql.DB) {
-    if len(os.Args) < 4 {
-        fmt.Println("Error: golden subcommand requires a task ID.")
-        helpPkg.PrintTaskHelp()
-        os.Exit(1)
-    }
-    taskID, err := strconv.Atoi(os.Args[3])
-    if err != nil {
-        fmt.Printf("Error: invalid task ID '%s'. Must be an integer.\n", os.Args[3])
-        os.Exit(1)
-    }
+	if len(os.Args) < 4 {
+		fmt.Println("Error: golden subcommand requires a task ID.")
+		helpPkg.PrintTaskHelp()
+		os.Exit(1)
+	}
+	taskID, err := strconv.Atoi(os.Args[3])
+	if err != nil {
+		fmt.Printf("Error: invalid task ID '%s'. Must be an integer.\n", os.Args[3])
+		os.Exit(1)
+	}
 
-    if err := internal.RunTaskGolden(db, taskID); err != nil {
-        fmt.Printf("Error running task golden for task %d: %v\n", taskID, err)
-        os.Exit(1)
-    }
-    fmt.Printf("Task %d golden execution finished successfully.\n", taskID)
+	if err := internal.RunTaskGolden(db, taskID); err != nil {
+		fmt.Printf("Error running task golden for task %d: %v\n", taskID, err)
+		os.Exit(1)
+	}
+	fmt.Printf("Task %d golden execution finished successfully.\n", taskID)
 }
 
 func HandleTaskResetContainers(db *sql.DB) {
@@ -623,116 +696,115 @@ func HandleStepRunID(db *sql.DB) {
 		os.Exit(1)
 	}
 
-    // Parse flags after ID
-    force := false
-    golden := false
-    original := false
-    for i := 4; i < len(os.Args); i++ {
-        switch os.Args[i] {
-        case "--force":
-            force = true
-        case "--golden":
-            golden = true
-        case "--original":
-            original = true
-        }
-    }
+	// Parse flags after ID
+	force := false
+	golden := false
+	original := false
+	for i := 4; i < len(os.Args); i++ {
+		switch os.Args[i] {
+		case "--force":
+			force = true
+		case "--golden":
+			golden = true
+		case "--original":
+			original = true
+		}
+	}
 
 	fmt.Printf("Running step ID %d...\n", stepID)
-    if err := internal.ProcessSpecificStep(db, stepID, force, golden, original); err != nil {
-        fmt.Printf("Error processing step: %v\n", err)
-        os.Exit(1)
-    }
+	if err := internal.ProcessSpecificStep(db, stepID, force, golden, original); err != nil {
+		fmt.Printf("Error processing step: %v\n", err)
+		os.Exit(1)
+	}
 	fmt.Println("Step processed successfully.")
 }
 
 // HandleStepGolden runs a specific rubric_shell step ID in Golden-only mode.
 // Usage: task-sync step golden <STEP_ID> [--force]
 func HandleStepGolden(db *sql.DB) {
-    if len(os.Args) < 4 {
-        fmt.Println("Error: golden subcommand requires a step ID.")
-        helpPkg.PrintStepGoldenHelp()
-        os.Exit(1)
-    }
+	if len(os.Args) < 4 {
+		fmt.Println("Error: golden subcommand requires a step ID.")
+		helpPkg.PrintStepGoldenHelp()
+		os.Exit(1)
+	}
 
-    stepIDStr := os.Args[3]
-    stepID, err := strconv.Atoi(stepIDStr)
-    if err != nil {
-        fmt.Printf("Error: invalid step ID '%s'. Must be an integer.\n", stepIDStr)
-        os.Exit(1)
-    }
+	stepIDStr := os.Args[3]
+	stepID, err := strconv.Atoi(stepIDStr)
+	if err != nil {
+		fmt.Printf("Error: invalid step ID '%s'. Must be an integer.\n", stepIDStr)
+		os.Exit(1)
+	}
 
-    // Parse optional flags after ID
-    force := false
-    for i := 4; i < len(os.Args); i++ {
-        switch os.Args[i] {
-        case "--force":
-            force = true
-        case "-h", "--help":
-            helpPkg.PrintStepGoldenHelp()
-            os.Exit(0)
-        }
-    }
+	// Parse optional flags after ID
+	force := false
+	for i := 4; i < len(os.Args); i++ {
+		switch os.Args[i] {
+		case "--force":
+			force = true
+		case "-h", "--help":
+			helpPkg.PrintStepGoldenHelp()
+			os.Exit(0)
+		}
+	}
 
-    // Ensure loggers are initialized like other step handlers
-    var logWriter io.Writer = os.Stdout
-    internal.InitStepLogger(logWriter)
-    models.InitStepLogger(logWriter)
+	// Ensure loggers are initialized like other step handlers
+	var logWriter io.Writer = os.Stdout
+	internal.InitStepLogger(logWriter)
+	models.InitStepLogger(logWriter)
 
-    // Restrict rubric_shell processor to Golden-only assignments for this invocation
-    restore := internal.SetRubricRunModeForCLI("golden-only")
-    defer restore()
+	// Restrict rubric_shell processor to Golden-only assignments for this invocation
+	restore := internal.SetRubricRunModeForCLI("golden-only")
+	defer restore()
 
-    fmt.Printf("Running step ID %d in Golden-only mode...\n", stepID)
-    if err := internal.ProcessSpecificStep(db, stepID, force, true /*golden*/, false /*original*/); err != nil {
-        fmt.Printf("Error processing step: %v\n", err)
-        os.Exit(1)
-    }
-    fmt.Println("Step (Golden-only) processed successfully.")
+	fmt.Printf("Running step ID %d in Golden-only mode...\n", stepID)
+	if err := internal.ProcessSpecificStep(db, stepID, force, true /*golden*/, false /*original*/); err != nil {
+		fmt.Printf("Error processing step: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println("Step (Golden-only) processed successfully.")
 }
 
 // HandleStepOriginal runs a specific rubric_shell step ID in Original-only mode.
 // Usage: task-sync step original <STEP_ID> [--force]
 func HandleStepOriginal(db *sql.DB) {
-    if len(os.Args) < 4 {
-        fmt.Println("Error: original subcommand requires a step ID.")
-        helpPkg.PrintStepOriginalHelp()
-        os.Exit(1)
-    }
+	if len(os.Args) < 4 {
+		fmt.Println("Error: original subcommand requires a step ID.")
+		helpPkg.PrintStepOriginalHelp()
+		os.Exit(1)
+	}
 
-    stepIDStr := os.Args[3]
-    stepID, err := strconv.Atoi(stepIDStr)
-    if err != nil {
-        fmt.Printf("Error: invalid step ID '%s'. Must be an integer.\n", stepIDStr)
-        os.Exit(1)
-    }
+	stepIDStr := os.Args[3]
+	stepID, err := strconv.Atoi(stepIDStr)
+	if err != nil {
+		fmt.Printf("Error: invalid step ID '%s'. Must be an integer.\n", stepIDStr)
+		os.Exit(1)
+	}
 
-    // Parse optional flags after ID
-    force := false
-    for i := 4; i < len(os.Args); i++ {
-        switch os.Args[i] {
-        case "--force":
-            force = true
-        case "-h", "--help":
-            helpPkg.PrintStepOriginalHelp()
-            os.Exit(0)
-        }
-    }
+	// Parse optional flags after ID
+	force := false
+	for i := 4; i < len(os.Args); i++ {
+		switch os.Args[i] {
+		case "--force":
+			force = true
+		case "-h", "--help":
+			helpPkg.PrintStepOriginalHelp()
+			os.Exit(0)
+		}
+	}
 
-    // Ensure loggers are initialized like other step handlers
-    var logWriter io.Writer = os.Stdout
-    internal.InitStepLogger(logWriter)
-    models.InitStepLogger(logWriter)
+	// Ensure loggers are initialized like other step handlers
+	var logWriter io.Writer = os.Stdout
+	internal.InitStepLogger(logWriter)
+	models.InitStepLogger(logWriter)
 
-    // Restrict rubric_shell processor to Original-only assignments for this invocation
-    restore := internal.SetRubricRunModeForCLI("original-only")
-    defer restore()
+	// Restrict rubric_shell processor to Original-only assignments for this invocation
+	restore := internal.SetRubricRunModeForCLI("original-only")
+	defer restore()
 
-    fmt.Printf("Running step ID %d in Original-only mode...\n", stepID)
-    if err := internal.ProcessSpecificStep(db, stepID, force, false /*golden*/, true /*original*/); err != nil {
-        fmt.Printf("Error processing step: %v\n", err)
-        os.Exit(1)
-    }
-    fmt.Println("Step (Original-only) processed successfully.")
+	fmt.Printf("Running step ID %d in Original-only mode...\n", stepID)
+	if err := internal.ProcessSpecificStep(db, stepID, force, false /*golden*/, true /*original*/); err != nil {
+		fmt.Printf("Error processing step: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println("Step (Original-only) processed successfully.")
 }
-

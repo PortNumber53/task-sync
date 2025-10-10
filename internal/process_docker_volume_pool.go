@@ -10,6 +10,16 @@ import (
 	"github.com/PortNumber53/task-sync/pkg/models"
 )
 
+var (
+	getTaskSettingsFn         = models.GetTaskSettings
+	runVolumePoolStepFn       = models.RunDockerVolumePoolStep
+	checkImageTriggersFn      = models.CheckImageTriggers
+	checkContainerExistsFn    = models.CheckContainerExists
+	checkVolumeExistsFn       = models.CheckVolumeExists
+	checkFileHashesFn         = models.CheckFileHashChanges
+	applyGitCleanupAndPatchFn = models.ApplyGitCleanupAndPatch
+)
+
 // ProcessDockerVolumePoolStep handles the execution of a docker_volume_pool step.
 // It checks triggers for file hash changes, image mismatches, and container assignments,
 // and supports a force parameter to override conditions.
@@ -26,9 +36,16 @@ func ProcessDockerVolumePoolStep(db *sql.DB, stepExec *models.StepExec, stepLogg
 	config := &settings.DockerVolumePool
 
 	// Load task settings once; needed to source container assignments from task.settings
-	taskSettings, err := models.GetTaskSettings(db, stepExec.TaskID)
-	if err != nil {
-		return fmt.Errorf("failed to get task settings: %w", err)
+	var taskSettings *models.TaskSettings
+	if db != nil {
+		ts, err := getTaskSettingsFn(db, stepExec.TaskID)
+		if err != nil {
+			return fmt.Errorf("failed to get task settings: %w", err)
+		}
+		taskSettings = ts
+	} else {
+		stepLogger.Printf("Skipping task settings lookup for step %d (nil DB)", stepExec.StepID)
+		taskSettings = &models.TaskSettings{}
 	}
 
 	// Ensure image tag comes from task settings (tasks.settings.docker.image_tag)
@@ -42,14 +59,18 @@ func ProcessDockerVolumePoolStep(db *sql.DB, stepExec *models.StepExec, stepLogg
 	// Check for force flag
 	if config.Force {
 		stepLogger.Println("Force flag set; running step regardless of triggers")
-		if err := models.RunDockerVolumePoolStep(db, stepExec, stepLogger); err != nil { // Updated call to exported function
+		if err := runVolumePoolStepFn(db, stepExec, stepLogger); err != nil {
 			return err
 		}
 		// Reset transient force flag in persisted settings after successful run
-		if _, err := db.Exec("UPDATE steps SET settings = jsonb_set(settings, '{docker_volume_pool,force}', 'false'::jsonb, true) WHERE id = $1", stepExec.StepID); err != nil {
-			stepLogger.Printf("Warning: failed to reset docker_volume_pool.force flag for step %d: %v", stepExec.StepID, err)
+		if db != nil {
+			if _, err := db.Exec("UPDATE steps SET settings = jsonb_set(settings, '{docker_volume_pool,force}', 'false'::jsonb, true) WHERE id = $1", stepExec.StepID); err != nil {
+				stepLogger.Printf("Warning: failed to reset docker_volume_pool.force flag for step %d: %v", stepExec.StepID, err)
+			} else {
+				stepLogger.Printf("Cleanup: disabling docker_volume_pool.force (set to false) for step %d", stepExec.StepID)
+			}
 		} else {
-			stepLogger.Printf("Cleanup: disabling docker_volume_pool.force (set to false) for step %d", stepExec.StepID)
+			stepLogger.Printf("Skipping DB force reset for step %d (nil DB)", stepExec.StepID)
 		}
 		return nil
 	}
@@ -90,7 +111,7 @@ func ProcessDockerVolumePoolStep(db *sql.DB, stepExec *models.StepExec, stepLogg
 	}
 
 	// Check image triggers
-	imageChanged, err := models.CheckImageTriggers(db, stepExec, config, stepLogger) // Using exported function
+	imageChanged, err := checkImageTriggersFn(db, stepExec, config, stepLogger) // Using exported function
 	if err != nil {
 		stepLogger.Printf("Error checking image triggers: %v; treating as change and running step", err)
 		imageChanged = true // Treat error as a trigger to run
@@ -99,7 +120,7 @@ func ProcessDockerVolumePoolStep(db *sql.DB, stepExec *models.StepExec, stepLogg
 	// Check container existence
 	allContainersExist := true
 	for _, container := range containerList {
-		exists, err := models.CheckContainerExists(container)
+		exists, err := checkContainerExistsFn(container)
 		if err != nil {
 			stepLogger.Printf("Error checking container %s: %v", container, err)
 			return fmt.Errorf("container check error for %s: %w", container, err)
@@ -113,7 +134,7 @@ func ProcessDockerVolumePoolStep(db *sql.DB, stepExec *models.StepExec, stepLogg
 	// Check volume existence
 	allVolumesExist := true
 	for _, volume := range volumeList {
-		exists, err := models.CheckVolumeExists(volume)
+		exists, err := checkVolumeExistsFn(volume)
 		if err != nil {
 			stepLogger.Printf("Error checking volume %s: %v", volume, err)
 			return fmt.Errorf("volume check error for %s: %w", volume, err)
@@ -125,7 +146,7 @@ func ProcessDockerVolumePoolStep(db *sql.DB, stepExec *models.StepExec, stepLogg
 	}
 
 	// Check file hash triggers
-	filesChanged, err := models.CheckFileHashChanges(stepExec.BasePath, config.Triggers.Files, stepLogger)
+	filesChanged, err := checkFileHashesFn(stepExec.BasePath, config.Triggers.Files, stepLogger)
 	if err != nil {
 		return err
 	}
@@ -134,16 +155,19 @@ func ProcessDockerVolumePoolStep(db *sql.DB, stepExec *models.StepExec, stepLogg
 	if imageChanged || !allContainersExist || !allVolumesExist || filesChanged {
 		stepLogger.Printf("[Trigger] Image changed: %v, Containers exist: %v, Volumes exist: %v, Files changed: %v", imageChanged, allContainersExist, allVolumesExist, filesChanged)
 		stepLogger.Println("Triggering full rebuild: recreate containers and volumes, run all steps")
-		return models.RunDockerVolumePoolStep(db, stepExec, stepLogger) // Updated call to exported function
+		return runVolumePoolStepFn(db, stepExec, stepLogger) // Updated call to exported function
 	}
 	if filesChanged {
 		stepLogger.Println("Triggering partial rebuild: files changed, redoing git operations")
 		// Use previously loaded task settings to get working directory inside the container
-		workingDir := taskSettings.AppFolder
+		workingDir := ""
+		if taskSettings != nil {
+			workingDir = taskSettings.AppFolder
+		}
 		for patch, container := range config.Triggers.Containers {
-			if containerExists, _ := models.CheckContainerExists(container); containerExists {
+			if containerExists, _ := checkContainerExistsFn(container); containerExists {
 				patchPath := filepath.Join(stepExec.BasePath, patch) // patch key already includes .patch
-				if err := models.ApplyGitCleanupAndPatch(container, workingDir, patchPath, config.HeldOutTestFile, config.GradingSetupScript, stepExec.BasePath, stepLogger); err != nil {
+				if err := applyGitCleanupAndPatchFn(container, workingDir, patchPath, config.HeldOutTestFile, config.GradingSetupScript, stepExec.BasePath, stepLogger); err != nil {
 					return err
 				}
 			} else {

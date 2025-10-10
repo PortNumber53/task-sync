@@ -10,7 +10,6 @@ import (
 
 func TestStoreStepResult(t *testing.T) {
 	result := map[string]interface{}{"score": 42}
-	resultJSON := `{"score":42}`
 
 	t.Run("success", func(t *testing.T) {
 		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
@@ -19,8 +18,12 @@ func TestStoreStepResult(t *testing.T) {
 		}
 		defer db.Close()
 
-		mock.ExpectExec(`UPDATE steps SET results = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2`).
-			WithArgs(resultJSON, 1).
+		mock.ExpectQuery("SELECT results FROM steps WHERE id = $1").
+			WithArgs(1).
+			WillReturnRows(sqlmock.NewRows([]string{"results"}).AddRow(nil))
+
+		mock.ExpectExec("UPDATE steps SET results = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2").
+			WithArgs(`{"score":42}`, 1).
 			WillReturnResult(sqlmock.NewResult(0, 1))
 
 		err = models.StoreStepResult(db, 1, result)
@@ -39,8 +42,12 @@ func TestStoreStepResult(t *testing.T) {
 		}
 		defer db.Close()
 
-		mock.ExpectExec(`UPDATE steps SET results = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2`).
-			WithArgs(resultJSON, 1).
+		mock.ExpectQuery("SELECT results FROM steps WHERE id = $1").
+			WithArgs(1).
+			WillReturnRows(sqlmock.NewRows([]string{"results"}).AddRow(nil))
+
+		mock.ExpectExec("UPDATE steps SET results = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2").
+			WithArgs(`{"score":42}`, 1).
 			WillReturnResult(sqlmock.NewResult(0, 0)) // 0 rows affected
 
 		err = models.StoreStepResult(db, 1, result)
@@ -59,8 +66,12 @@ func TestStoreStepResult(t *testing.T) {
 		}
 		defer db.Close()
 
-		mock.ExpectExec(`UPDATE steps SET results = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2`).
-			WithArgs(resultJSON, 2).
+		mock.ExpectQuery("SELECT results FROM steps WHERE id = $1").
+			WithArgs(2).
+			WillReturnRows(sqlmock.NewRows([]string{"results"}).AddRow(nil))
+
+		mock.ExpectExec("UPDATE steps SET results = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2").
+			WithArgs(`{"score":42}`, 2).
 			WillReturnError(sql.ErrConnDone)
 
 		err = models.StoreStepResult(db, 2, result)

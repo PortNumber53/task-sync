@@ -354,10 +354,40 @@ Available Commands:
   info       Show detailed information about a task
   list       List all tasks
   run        Run all steps for a specific task
+  enable     Enable a task (status=active)
+  disable    Disable a task (status=disabled)
 
 Use "task-sync task <command> --help" for more information about a command.
 `
 	fmt.Println(helpText)
+}
+
+func PrintTaskEnableHelp() {
+    helpText := `Enable a task by setting its status to 'active'.
+
+Usage:
+  task-sync task enable TASK_ID
+
+Arguments:
+  TASK_ID    ID of the task to enable
+
+Examples:
+  task-sync task enable 12`
+    fmt.Println(helpText)
+}
+
+func PrintTaskDisableHelp() {
+    helpText := `Disable a task by setting its status to 'disabled'.
+
+Usage:
+  task-sync task disable TASK_ID
+
+Arguments:
+  TASK_ID    ID of the task to disable
+
+Examples:
+  task-sync task disable 7`
+    fmt.Println(helpText)
 }
 
 // PrintTaskRunIDHelp prints help for the task run command

@@ -205,7 +205,8 @@ func CreateStep(db *sql.DB, taskRef string, title string, settings string) (int,
 
 	var stepID int
 	err = db.QueryRow(
-		"INSERT INTO steps (task_id, title, settings) VALUES ($1, $2, $3) RETURNING id",
+		`INSERT INTO steps (task_id, title, settings, created_at, updated_at)
+		 VALUES ($1, $2, $3::jsonb, NOW(), NOW()) RETURNING id`,
 		taskID, title, settings,
 	).Scan(&stepID)
 	if err != nil {
@@ -857,21 +858,21 @@ func ProcessDockerExtractVolumeStep(db *sql.DB, se *models.StepExec, logger *log
 	} else {
 		logger.Printf("Cleanup: disabling docker_extract_volume.golden (set to false)")
 	}
-    // (deduped) already reset docker_extract_volume.golden above
+	// (deduped) already reset docker_extract_volume.golden above
 
-    // Do not persist runtime original flag for docker_extract_volume
-    if _, err := db.Exec("UPDATE steps SET settings = jsonb_set(settings, '{docker_extract_volume,original}', 'false'::jsonb, true) WHERE id = $1", se.StepID); err != nil {
-        logger.Printf("Warning: failed to reset docker_extract_volume.original flag for step %d: %v", se.StepID, err)
-    } else {
-        logger.Printf("Cleanup: disabling docker_extract_volume.original (set to false)")
-    }
+	// Do not persist runtime original flag for docker_extract_volume
+	if _, err := db.Exec("UPDATE steps SET settings = jsonb_set(settings, '{docker_extract_volume,original}', 'false'::jsonb, true) WHERE id = $1", se.StepID); err != nil {
+		logger.Printf("Warning: failed to reset docker_extract_volume.original flag for step %d: %v", se.StepID, err)
+	} else {
+		logger.Printf("Cleanup: disabling docker_extract_volume.original (set to false)")
+	}
 
-    // Do not persist runtime force flag for docker_extract_volume
-    if _, err := db.Exec("UPDATE steps SET settings = jsonb_set(settings, '{docker_extract_volume,force}', 'false'::jsonb, true) WHERE id = $1", se.StepID); err != nil {
-        logger.Printf("Warning: failed to reset docker_extract_volume.force flag for step %d: %v", se.StepID, err)
-    } else {
-        logger.Printf("Cleanup: disabling docker_extract_volume.force (set to false)")
-    }
+	// Do not persist runtime force flag for docker_extract_volume
+	if _, err := db.Exec("UPDATE steps SET settings = jsonb_set(settings, '{docker_extract_volume,force}', 'false'::jsonb, true) WHERE id = $1", se.StepID); err != nil {
+		logger.Printf("Warning: failed to reset docker_extract_volume.force flag for step %d: %v", se.StepID, err)
+	} else {
+		logger.Printf("Cleanup: disabling docker_extract_volume.force (set to false)")
+	}
 
 	return nil
 }

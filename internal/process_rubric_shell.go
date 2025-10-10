@@ -372,7 +372,7 @@ func ProcessRubricShellStep(db *sql.DB, se *models.StepExec, logger *log.Logger,
 			logger.Printf("Processing solution patch %s (resolved file: %s) in container %s for criterion %s", assignment.Patch, patchFile, assignment.Container, rsConfig.CriterionID)
 
 			// Perform the test sequence: reset git, apply solution/golden patch, apply held-out tests patch, run command
-			output, err := runTestSequence(se.BasePath, appFolder, rsConfig, assignment.Container, assignment.Patch, rsConfig.Command, rsConfig.Rerun, logger)
+			output, err := runTestSequence(se.BasePath, appFolder, rsConfig, assignment.Container, assignment.Patch, rsConfig.Command, rsConfig.Rerun, taskSettings.HeldOutTestCleanUp, logger)
 			if err != nil {
 				logger.Printf("ERROR: Test sequence failed for patch %s: %v", assignment.Patch, err)
 				// Use stable key: 'golden' for golden runs, else the patch filename
@@ -467,55 +467,27 @@ func ProcessRubricShellStep(db *sql.DB, se *models.StepExec, logger *log.Logger,
 	return nil
 }
 
-func runTestSequence(basePath string, appFolder string, rsConfig models.RubricShellConfig, container string, patch string, command string, rerun bool, logger *log.Logger) (string, error) {
+func runTestSequence(basePath string, appFolder string, rsConfig models.RubricShellConfig, container string, patch string, command string, rerun bool, heldOutCleanup string, logger *log.Logger) (string, error) {
 	// Add debug log for base_path
 	logger.Printf("Debug: runTestSequence base_path '%s' for patch %s", basePath, patch)
 
-	// Step 1: Ensure clean git state in the container
-	// Golden mode: revert ONLY files/folders touched by held_out_tests.patch
-	if patch == "golden.patch" {
-		// Compute touched paths from held_out_tests.patch
-		touched, perr := parsePatchTouchedPaths(basePath, "held_out_tests.patch")
-		if perr != nil {
-			logger.Printf("[GOLDEN] WARNING: failed to parse held_out_tests.patch for selective cleanup: %v (skipping cleanup)", perr)
-		} else if len(touched) == 0 {
-			logger.Printf("[GOLDEN] No paths parsed from held_out_tests.patch; skipping cleanup")
-		} else {
-			// Build a space-separated, single-quoted path list
-			quoted := make([]string, 0, len(touched))
-			for _, p := range touched {
-				// Prevent leading ./ duplication; ensure relative paths
-				p = strings.TrimPrefix(p, "./")
-				if p == "" {
-					continue
-				}
-				quoted = append(quoted, "'"+strings.ReplaceAll(p, "'", "'\\''")+"'")
-			}
-			if len(quoted) > 0 {
-				argList := strings.Join(quoted, " ")
-				cmds := []string{
-					"sync && if [ -e .git/index.lock ]; then rm -f .git/index.lock; fi",
-					"sync && git checkout -- " + argList,
-					"sync && git reset --hard HEAD -- " + argList,
-					// Use -d (directories) only where applicable; git clean supports pathspecs
-					"sync && git clean -fd -- " + argList,
-				}
-				// Also remove .orig/.rej only under touched paths
-				for _, p := range quoted {
-					cmds = append(cmds, "sync && find "+p+" -name '*.orig' -delete || true")
-					cmds = append(cmds, "sync && find "+p+" -name '*.rej' -delete || true")
-				}
-				logger.Printf("[GOLDEN] Performing selective cleanup for paths from held_out_tests.patch in container %s: %v", container, touched)
-				for i, sc := range cmds {
-					logger.Printf("Debug: selective cleanup %d: %s", i+1, sc)
-					cmd := exec.Command("docker", "exec", "-w", appFolder, container, "sh", "-c", sc)
-					if out, err := cmd.CombinedOutput(); err != nil {
-						logger.Printf("Warning: selective cleanup step %d failed: %v\nOutput: %s", i+1, err, string(out))
-					}
-				}
-			}
-		}
-	} else {
+    // Step 1: Golden cleanup uses ONLY task.settings.held_out_test_clean_up
+    if patch == "golden.patch" {
+        if strings.TrimSpace(heldOutCleanup) != "" {
+            logger.Printf("[GOLDEN] Running held_out_test_clean_up in container %s: %s", container, heldOutCleanup)
+            cleanupCmd := exec.Command(
+                "docker", "exec", "-w", appFolder, container,
+                "bash", "-c", heldOutCleanup,
+            )
+            if out, err := cleanupCmd.CombinedOutput(); err != nil {
+                logger.Printf("[GOLDEN] WARNING: held_out_test_clean_up failed: %v\nOutput: %s", err, string(out))
+            } else {
+                logger.Printf("[GOLDEN] held_out_test_clean_up completed successfully")
+            }
+        } else {
+            logger.Printf("[GOLDEN] No held_out_test_clean_up configured; skipping Golden cleanup step")
+        }
+    } else {
 		// Solutions and others: keep existing broader cleanup
 		cleanupCmds := [][]string{
 			{"docker", "exec", "-w", appFolder, container, "sh", "-c", "sync && git checkout -- ."},

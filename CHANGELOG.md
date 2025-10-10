@@ -1,5 +1,21 @@
 # Changelog
 
+## 2025-08-30
+
+- TaskSettings normalization: persist canonical `held_out_test_clean_up` and remove legacy `held_out_test-clean_up`.
+  - Implemented normalization in `pkg/models/tasks.go/GetTaskSettings()` that rewrites settings JSON:
+    - If only legacy exists, rename to canonical.
+    - If both exist, drop the legacy key.
+  - Normalized JSON is saved back to the DB so future reads are consistent.
+  - Impact: `task golden N` and rubric shell steps reliably use the canonical cleanup key.
+  - Build verified: `go build ./...`.
+
+- Rubric Shell (Golden cleanup unified):
+  - `internal/process_rubric_shell.go/runTestSequence()` now executes only `tasks.settings.held_out_test_clean_up` for the Golden container (via `docker exec -w <app_folder> bash -c <cmd>`).
+  - Rationale: Golden maintains an intentionally dirty working tree. We defer cleanup policy entirely to task settings and avoid any git-based cleanup.
+  - Applies prior to held_out_tests.patch to ensure the baseline matches task policy. Fixes failures during `step golden N --force` caused by unintended cleanup.
+  - Build verified.
+
 ## 2025-08-29
 
 - TaskSettings compatibility: accept both `held_out_test_clean_up` and legacy `held_out_test-clean_up` keys.

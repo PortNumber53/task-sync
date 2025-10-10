@@ -66,13 +66,13 @@ func TestProcessDynamicLabSteps_ContainerIdInheritance(t *testing.T) {
 		},
 	})
 
-	rows := sqlmock.NewRows([]string{"id", "task_id", "title", "settings", "depends_on"}).
-		AddRow(1, 1, "Test Inheritance Step", string(dynamicLabSettings), `[]`)
+	rows := sqlmock.NewRows([]string{"id", "task_id", "title", "settings", "base_path"}).
+		AddRow(1, 1, "Test Inheritance Step", string(dynamicLabSettings), "/tmp/task1")
 
-	mock.ExpectQuery(`SELECT id, task_id, title, settings FROM steps WHERE settings LIKE $1 ORDER BY id`).WithArgs("%dynamic_lab%").WillReturnRows(rows)
+	mock.ExpectQuery(`SELECT s.id, s.task_id, s.title, s.settings, COALESCE\(t.local_path, ''\) AS base_path FROM steps s JOIN tasks t ON s.task_id = t.id WHERE s.settings \? \$1 ORDER BY s.id`).WithArgs("dynamic_lab").WillReturnRows(rows)
 	mock.ExpectQuery("SELECT results FROM steps WHERE id").WithArgs(2).WillReturnRows(sqlmock.NewRows([]string{"results"}).AddRow(sql.NullString{String: string(dependencyResults), Valid: true}))
-	mock.ExpectExec(`DELETE FROM steps WHERE settings->'generated_by' \? \$1`).WithArgs("1").WillReturnResult(sqlmock.NewResult(1, 1)) // deleteGeneratedSteps
-	mock.ExpectQuery("SELECT id FROM tasks WHERE").WithArgs("1").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))             // getTaskByID
+	mock.ExpectExec(`DELETE FROM steps WHERE \(settings->'rubric_shell'->>'generated_by'\)::int = \$1`).WithArgs(1).WillReturnResult(sqlmock.NewResult(1, 1)) // deleteGeneratedSteps
+	mock.ExpectQuery("SELECT id FROM tasks WHERE").WithArgs("1").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))                                    // getTaskByID
 
 	// This is an INSERT ... RETURNING id, so it's a query
 	mock.ExpectQuery("INSERT INTO steps").WithArgs(1, "crit-1", sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(100))

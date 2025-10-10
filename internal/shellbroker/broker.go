@@ -54,6 +54,15 @@ func (b *Broker) Exec(container string, command string) (string, int, error) {
 	return sess.Exec(command)
 }
 
+// ExecStream runs the provided command and streams stdout via the supplied writer.
+func (b *Broker) ExecStream(container string, command string, w io.Writer) (int, error) {
+	sess, err := b.ensureSession(container)
+	if err != nil {
+		return -1, err
+	}
+	return sess.ExecStream(command, w)
+}
+
 func (b *Broker) ensureSession(container string) (*shellSession, error) {
 	b.mu.Lock()
 	sess, ok := b.sessions[container]
@@ -193,6 +202,47 @@ func (s *shellSession) Exec(command string) (string, int, error) {
 		return output.String(), exitCode, fmt.Errorf("command exited with code %d", exitCode)
 	}
 	return output.String(), 0, nil
+}
+
+func (s *shellSession) ExecStream(command string, w io.Writer) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.IsDead() {
+		return -1, fmt.Errorf("shellbroker: shell for %s is not running", s.container)
+	}
+
+	if command == "" {
+		command = ":"
+	}
+
+	if _, err := s.stdin.Write([]byte(command + "\n")); err != nil {
+		return -1, err
+	}
+	if _, err := s.stdin.Write([]byte("printf '" + brokerSentinel + "%d\\n' $?\n")); err != nil {
+		return -1, err
+	}
+
+	exitCode := 0
+	for {
+		line, err := s.stdout.ReadString('\n')
+		if err != nil {
+			return -1, err
+		}
+		if strings.HasPrefix(line, brokerSentinel) {
+			trimmed := strings.TrimPrefix(strings.TrimSpace(line), brokerSentinel)
+			fmt.Sscanf(trimmed, "%d", &exitCode)
+			break
+		}
+		if _, err := w.Write([]byte(line)); err != nil {
+			return -1, err
+		}
+	}
+
+	if exitCode != 0 {
+		return exitCode, fmt.Errorf("command exited with code %d", exitCode)
+	}
+	return 0, nil
 }
 
 func (s *shellSession) Close() {

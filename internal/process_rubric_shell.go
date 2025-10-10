@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/PortNumber53/task-sync/internal/shellbroker"
 	"github.com/PortNumber53/task-sync/pkg/models"
 )
 
@@ -467,77 +468,77 @@ func ProcessRubricShellStep(db *sql.DB, se *models.StepExec, logger *log.Logger,
 	return nil
 }
 
+func execContainerCommand(container, workDir, command string, logger *log.Logger) (string, error) {
+	broker := shellbroker.Get()
+	fullCommand := command
+	if strings.TrimSpace(workDir) != "" {
+		fullCommand = fmt.Sprintf("cd %s && %s", workDir, command)
+	}
+	var buf strings.Builder
+	exitCode, err := broker.ExecStream(container, fullCommand, &buf)
+	output := buf.String()
+	if err != nil {
+		return output, err
+	}
+	if exitCode != 0 {
+		return output, fmt.Errorf("command exited with code %d", exitCode)
+	}
+	return output, nil
+}
+
 func runTestSequence(basePath string, appFolder string, rsConfig models.RubricShellConfig, container string, patch string, command string, rerun bool, heldOutCleanup string, logger *log.Logger) (string, error) {
-	// Add debug log for base_path
 	logger.Printf("Debug: runTestSequence base_path '%s' for patch %s", basePath, patch)
 
-    // Step 1: Golden cleanup uses ONLY task.settings.held_out_test_clean_up
-    if patch == "golden.patch" {
-        if strings.TrimSpace(heldOutCleanup) != "" {
-            logger.Printf("[GOLDEN] Running held_out_test_clean_up in container %s: %s", container, heldOutCleanup)
-            cleanupCmd := exec.Command(
-                "docker", "exec", "-w", appFolder, container,
-                "bash", "-c", heldOutCleanup,
-            )
-            if out, err := cleanupCmd.CombinedOutput(); err != nil {
-                logger.Printf("[GOLDEN] WARNING: held_out_test_clean_up failed: %v\nOutput: %s", err, string(out))
-            } else {
-                logger.Printf("[GOLDEN] held_out_test_clean_up completed successfully")
-            }
-        } else {
-            logger.Printf("[GOLDEN] No held_out_test_clean_up configured; skipping Golden cleanup step")
-        }
-    } else {
-		// Solutions and others: keep existing broader cleanup
-		cleanupCmds := [][]string{
-			{"docker", "exec", "-w", appFolder, container, "sh", "-c", "sync && git checkout -- ."},
-			{"docker", "exec", "-w", appFolder, container, "sh", "-c", "sync && git clean -fdx"},
-			{"docker", "exec", "-w", appFolder, container, "sh", "-c", "sync && git reset --hard HEAD"},
-			{"docker", "exec", "-w", appFolder, container, "sh", "-c", "sync && git checkout -- ."},
-			{"docker", "exec", "-w", appFolder, container, "sh", "-c", "sync && git clean -fdx"},
-			{"docker", "exec", "-w", appFolder, container, "sh", "-c", "sync && git stash clear"},
-			{"docker", "exec", "-w", appFolder, container, "sh", "-c", "sync && find '" + appFolder + "' -name '*.orig' -delete"},
-			{"docker", "exec", "-w", appFolder, container, "sh", "-c", "sync && find '" + appFolder + "' -name '*.rej' -delete"},
+	if patch == "golden.patch" {
+		if strings.TrimSpace(heldOutCleanup) != "" {
+			logger.Printf("[GOLDEN] Running held_out_test_clean_up in container %s: %s", container, heldOutCleanup)
+			if _, err := execContainerCommand(container, appFolder, heldOutCleanup, logger); err != nil {
+				logger.Printf("[GOLDEN] WARNING: held_out_test_clean_up failed: %v", err)
+			} else {
+				logger.Printf("[GOLDEN] held_out_test_clean_up completed successfully")
+			}
+		} else {
+			logger.Printf("[GOLDEN] No held_out_test_clean_up configured; skipping Golden cleanup step")
+		}
+	} else {
+		cleanupCmds := []string{
+			"sync && git checkout -- .",
+			"sync && git clean -fdx",
+			"sync && git reset --hard HEAD",
+			"sync && git checkout -- .",
+			"sync && git clean -fdx",
+			"sync && git stash clear",
+			fmt.Sprintf("sync && find '%s' -name '*.orig' -delete", appFolder),
+			fmt.Sprintf("sync && find '%s' -name '*.rej' -delete", appFolder),
 		}
 
 		logger.Printf("[NORMAL] Performing git cleanup in container %s", container)
 
-		for i, c := range cleanupCmds {
-			// Guard: remove a stale .git/index.lock if present before each cleanup step
-			guardCmdSlice := []string{"docker", "exec", "-w", appFolder, container, "sh", "-c", "if [ -e .git/index.lock ]; then echo '[guard] removing .git/index.lock'; rm -f .git/index.lock; fi"}
-			logger.Printf("Debug: runTestSequence guard before cleanup %d: %v", i+1, guardCmdSlice)
-			guardCmd := exec.Command(guardCmdSlice[0], guardCmdSlice[1:]...)
-			if gout, gerr := guardCmd.CombinedOutput(); gerr != nil {
-				logger.Printf("Warning: guard before cleanup %d failed: %v\nOutput: %s", i+1, gerr, string(gout))
-				// Continue regardless; attempt the cleanup command anyway
+		for i, cmdStr := range cleanupCmds {
+			guardCmd := "if [ -e .git/index.lock ]; then echo '[guard] removing .git/index.lock'; rm -f .git/index.lock; fi"
+			if _, err := execContainerCommand(container, appFolder, guardCmd, logger); err != nil {
+				logger.Printf("Warning: guard before cleanup %d failed: %v", i+1, err)
 			}
 
-			logger.Printf("Debug: runTestSequence cleanup command %d: %v", i+1, c)
-			cmd := exec.Command(c[0], c[1:]...)
-			if out, err := cmd.CombinedOutput(); err != nil {
-				logger.Printf("Warning: cleanup command %d failed: %v\nOutput: %s", i+1, err, string(out))
-				// Continue with other cleanup commands even if one fails
+			if _, err := execContainerCommand(container, appFolder, cmdStr, logger); err != nil {
+				logger.Printf("Warning: cleanup command %d failed: %v", i+1, err)
 			}
 		}
 	}
 
-	// Step 2: Apply PREPATCH (if it exists) - run as script
 	if _, ok := rsConfig.Files["pre_patch.patch"]; ok {
 		tmpPrePatchPath := "/tmp/pre_patch.patch"
 		cpOut, cpErr := exec.Command("docker", "cp", filepath.Join(basePath, "pre_patch.patch"), fmt.Sprintf("%s:%s", container, tmpPrePatchPath)).CombinedOutput()
 		if cpErr != nil {
 			return string(cpOut), fmt.Errorf("copy pre_patch.patch failed: %w", cpErr)
 		}
-		// Ensure executable and run with working directory set to appFolder
-		cmdStr := "chmod +x " + tmpPrePatchPath + " && " + tmpPrePatchPath
-		execOut, execErr := exec.Command("docker", "exec", "-w", appFolder, container, "bash", "-lc", cmdStr).CombinedOutput()
-		if execErr != nil {
-			return string(execOut), fmt.Errorf("execute pre_patch script failed: %w", execErr)
+		cmdStr := fmt.Sprintf("chmod +x %s && %s", tmpPrePatchPath, tmpPrePatchPath)
+		if out, err := execContainerCommand(container, appFolder, cmdStr, logger); err != nil {
+			return out, fmt.Errorf("execute pre_patch script failed: %w", err)
 		}
 		logger.Printf("Executed pre_patch script in container %s", container)
 	}
 
-	// Step 3: Apply solution patch using git apply (skip golden by design)
 	if patch == "golden.patch" {
 		logger.Printf("[GOLDEN] Skipping golden.patch application by design in container %s", container)
 	} else {
@@ -547,10 +548,9 @@ func runTestSequence(basePath string, appFolder string, rsConfig models.RubricSh
 			if cpErr != nil {
 				return string(cpOut), fmt.Errorf("copy solution patch %s failed: %w", patch, cpErr)
 			}
-			applyOut, applyErr := exec.Command("docker", "exec", "-w", appFolder, container, "git", "apply", containerPatchPath).CombinedOutput()
-			if applyErr != nil {
-				logger.Printf("ERROR: Solution patch %s apply failed for criterion %s: %v\nOutput: %s", patch, rsConfig.CriterionID, applyErr, string(applyOut))
-				return string(applyOut), fmt.Errorf("solution patch %s apply failed: %w", patch, applyErr)
+			if out, err := execContainerCommand(container, appFolder, fmt.Sprintf("git apply %s", containerPatchPath), logger); err != nil {
+				logger.Printf("ERROR: Solution patch %s apply failed for criterion %s: %v\nOutput: %s", patch, rsConfig.CriterionID, err, out)
+				return out, fmt.Errorf("solution patch %s apply failed: %w", patch, err)
 			}
 			logger.Printf("Applied solution patch %s in container %s", patch, container)
 		} else {
@@ -559,8 +559,6 @@ func runTestSequence(basePath string, appFolder string, rsConfig models.RubricSh
 		}
 	}
 
-	// Step 4: Apply held-out tests patch using git apply
-	// Do not depend on rsConfig.Files; rely on filesystem presence for robustness.
 	fullHeldOutTestsPath := filepath.Join(basePath, "held_out_tests.patch")
 	if _, err := os.Stat(fullHeldOutTestsPath); os.IsNotExist(err) {
 		return "", fmt.Errorf("held_out_tests.patch does not exist at %s", fullHeldOutTestsPath)
@@ -568,91 +566,34 @@ func runTestSequence(basePath string, appFolder string, rsConfig models.RubricSh
 		return "", fmt.Errorf("error checking held_out_tests.patch: %w", err)
 	}
 	logger.Printf("Confirmed held_out_tests.patch exists at %s", fullHeldOutTestsPath)
-	// Copy held_out_tests.patch under /tmp inside the container to avoid polluting the project folder
 	containerHeldOutTestsPatchPath := "/tmp/held_out_tests.patch"
 	cpOut, cpErr := exec.Command("docker", "cp", fullHeldOutTestsPath, fmt.Sprintf("%s:%s", container, containerHeldOutTestsPatchPath)).CombinedOutput()
 	if cpErr != nil {
 		return string(cpOut), fmt.Errorf("copy held-out tests patch failed: %w", cpErr)
 	}
-	// Apply from /tmp while keeping working directory at appFolder
-	applyOut, applyErr := exec.Command("docker", "exec", "-w", appFolder, container, "git", "apply", containerHeldOutTestsPatchPath).CombinedOutput()
-	if applyErr != nil {
-		logger.Printf("ERROR: Held-out tests patch apply failed for criterion %s: %v\nOutput: %s", rsConfig.CriterionID, applyErr, string(applyOut))
-		return string(applyOut), fmt.Errorf("held-out tests patch apply failed: %w", applyErr)
+	if out, err := execContainerCommand(container, appFolder, fmt.Sprintf("git apply %s", containerHeldOutTestsPatchPath), logger); err != nil {
+		logger.Printf("ERROR: Held-out tests patch apply failed for criterion %s: %v\nOutput: %s", rsConfig.CriterionID, err, out)
+		return out, fmt.Errorf("held-out tests patch apply failed: %w", err)
 	}
 	logger.Printf("Applied held_out_tests.patch in container %s", container)
 
-	// Step 5: Run the rubric test command and capture output
-	// Create a temporary script file to hold the command.
-	scriptFile, err := os.CreateTemp("", "rubric-script-*.sh")
+	logger.Printf("Executing rubric command in container %s: %s", container, command)
+	output, err := execContainerCommand(container, appFolder, fmt.Sprintf("bash -lc %q", command), logger)
 	if err != nil {
-		return "", fmt.Errorf("failed to create temp script file: %w", err)
+		logger.Printf("Error running rubric command: %v\nOutput:\n%s", err, output)
+		return output, err
 	}
-	defer os.Remove(scriptFile.Name()) // Ensure cleanup
-
-	// Write the command to the script file with a shebang.
-	scriptContent := fmt.Sprintf("#!/bin/bash\n%s", command)
-	if _, err := scriptFile.WriteString(scriptContent); err != nil {
-		return "", fmt.Errorf("failed to write to temp script file: %w", err)
-	}
-	scriptFile.Close()
-
-	// Make the script executable.
-	if err := os.Chmod(scriptFile.Name(), 0755); err != nil {
-		return "", fmt.Errorf("failed to make script executable: %w", err)
-	}
-
-	// Copy the script to the container.
-	containerScriptPath := "/tmp/run_rubric.sh"
-	copyCmd := exec.Command("docker", "cp", scriptFile.Name(), fmt.Sprintf("%s:%s", container, containerScriptPath))
-	if err := copyCmd.Run(); err != nil {
-		return "", fmt.Errorf("failed to copy script to container: %w", err)
-	}
-
-	// Execute the script directly; working dir is set via docker exec -w
-	execSnippet := containerScriptPath
-	logger.Printf("Executing rubric script: %s", execSnippet)
-	cmd := exec.Command("docker", "exec", "-w", appFolder, container, "bash", "-c", execSnippet)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		logger.Printf("Error running rubric script: %v\nOutput:\n%s", err, string(output))
-		return string(output), err
-	}
-	return string(output), nil
+	return output, nil
 }
 
-// runOriginalSequence runs the rubric on the unmodified ORIGINAL container state.
-// It performs git cleanup, applies only held_out_tests.patch, and runs the command.
 func runOriginalSequence(basePath string, appFolder string, rsConfig models.RubricShellConfig, container string, command string, rerun bool, logger *log.Logger) (string, error) {
-	// Step 3: Run the rubric test command and capture output
-	scriptFile, err := os.CreateTemp("", "rubric-script-*.sh")
+	logger.Printf("Executing rubric command (ORIGINAL) in container %s: %s", container, command)
+	output, err := execContainerCommand(container, appFolder, fmt.Sprintf("bash -lc %q", command), logger)
 	if err != nil {
-		return "", fmt.Errorf("failed to create temp script file (ORIGINAL): %w", err)
+		logger.Printf("Error running rubric command (ORIGINAL): %v\nOutput:\n%s", err, output)
+		return output, err
 	}
-	defer os.Remove(scriptFile.Name())
-	scriptContent := fmt.Sprintf("#!/bin/bash\n%s", command)
-	if _, err := scriptFile.WriteString(scriptContent); err != nil {
-		return "", fmt.Errorf("failed to write to temp script file (ORIGINAL): %w", err)
-	}
-	scriptFile.Close()
-	if err := os.Chmod(scriptFile.Name(), 0755); err != nil {
-		return "", fmt.Errorf("failed to make script executable (ORIGINAL): %w", err)
-	}
-	containerScriptPath := "/tmp/run_rubric.sh"
-	copyCmd := exec.Command("docker", "cp", scriptFile.Name(), fmt.Sprintf("%s:%s", container, containerScriptPath))
-	if err := copyCmd.Run(); err != nil {
-		return "", fmt.Errorf("failed to copy script to container (ORIGINAL): %w", err)
-	}
-	// Execute the script directly; working dir is set via docker exec -w
-	execSnippet := containerScriptPath
-	logger.Printf("Executing rubric script (ORIGINAL): %s", execSnippet)
-	cmd := exec.Command("docker", "exec", "-w", appFolder, container, "bash", "-c", execSnippet)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		logger.Printf("Error running rubric script (ORIGINAL): %v\nOutput:\n%s", err, string(output))
-		return string(output), err
-	}
-	return string(output), nil
+	return output, nil
 }
 
 // parsePatchTouchedPaths reads a unified diff patch file at basePath/patchFileName and

@@ -2,6 +2,7 @@ package internal
 
 import (
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"os"
 	"time"
@@ -107,50 +108,58 @@ func handlerWebsocketShell(c *gin.Context) {
 	}
 	defer ws.Close()
 
-	type shellRequest struct {
-		Container string `json:"container"`
-		Command   string `json:"command"`
-	}
-
-	type shellResponse struct {
-		Container string `json:"container"`
-		Command   string `json:"command"`
-		Output    string `json:"output"`
-		ExitCode  int    `json:"exit_code"`
-		Error     string `json:"error,omitempty"`
-	}
-
 	broker := shellbroker.Get()
 
 	for {
-		var req shellRequest
-		if err := ws.ReadJSON(&req); err != nil {
+		_, message, err := ws.ReadMessage()
+		if err != nil {
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
-				ws.WriteJSON(shellResponse{Error: err.Error()})
+				ws.WriteJSON(map[string]string{"error": err.Error()})
 			}
 			return
 		}
 
+		var req struct {
+			Container string `json:"container"`
+			Command   string `json:"command"`
+		}
+		if err := json.Unmarshal(message, &req); err != nil {
+			ws.WriteJSON(map[string]string{"error": "invalid request payload"})
+			continue
+		}
 		if req.Container == "" || req.Command == "" {
-			ws.WriteJSON(shellResponse{Error: "container and command are required"})
+			ws.WriteJSON(map[string]string{"error": "container and command are required"})
 			continue
 		}
 
-		output, exitCode, execErr := broker.Exec(req.Container, req.Command)
-		resp := shellResponse{
-			Container: req.Container,
-			Command:   req.Command,
-			Output:    output,
-			ExitCode:  exitCode,
+		writer := websocketWriter{ws: ws, container: req.Container}
+		exitCode, execErr := broker.ExecStream(req.Container, req.Command, &writer)
+		resp := map[string]interface{}{
+			"container": req.Container,
+			"command":   req.Command,
+			"exit_code": exitCode,
 		}
 		if execErr != nil {
-			resp.Error = execErr.Error()
+			resp["error"] = execErr.Error()
 		}
-
-		if err := ws.WriteJSON(resp); err != nil {
-			return
-		}
+		ws.WriteJSON(resp)
 	}
+}
+
+type websocketWriter struct {
+	ws        *websocket.Conn
+	container string
+}
+
+func (w *websocketWriter) Write(p []byte) (int, error) {
+	payload := map[string]string{
+		"container": w.container,
+		"output":    string(p),
+	}
+	if err := w.ws.WriteJSON(payload); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
 // --- WebSocket upgrader (gorilla/websocket) ---

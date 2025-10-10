@@ -85,24 +85,28 @@ func execViaServer(container, command string) (used bool, exitCode int) {
 		return false, 0
 	}
 
-	conn.SetReadDeadline(time.Now().Add(30 * time.Second))
-	var resp shellResponse
-	if err := conn.ReadJSON(&resp); err != nil {
-		fmt.Fprintf(os.Stderr, "[shell] websocket read failed: %v\n", err)
-		return true, 1
-	}
-
-	if resp.Output != "" {
-		fmt.Print(resp.Output)
-		if !strings.HasSuffix(resp.Output, "\n") {
-			fmt.Println()
+	exitCode = 0
+	for {
+		conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+		var resp shellResponse
+		if err := conn.ReadJSON(&resp); err != nil {
+			fmt.Fprintf(os.Stderr, "[shell] websocket read failed: %v\n", err)
+			return true, 1
 		}
-	}
 
-	if resp.Error != "" {
-		fmt.Fprintf(os.Stderr, "shell command failed: %v\n", errors.New(resp.Error))
-	}
+		if resp.Output != "" {
+			fmt.Print(resp.Output)
+			if !strings.HasSuffix(resp.Output, "\n") {
+				fmt.Println()
+			}
+			continue
+		}
 
-	fmt.Fprintf(os.Stderr, "[shell] executed via websocket (exit=%d)\n", resp.ExitCode)
-	return true, resp.ExitCode
+		if resp.Error != "" {
+			fmt.Fprintf(os.Stderr, "shell command failed: %v\n", errors.New(resp.Error))
+		}
+
+		fmt.Fprintf(os.Stderr, "[shell] executed via websocket (exit=%d)\n", resp.ExitCode)
+		return true, resp.ExitCode
+	}
 }

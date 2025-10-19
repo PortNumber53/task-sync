@@ -578,7 +578,7 @@ func runTestSequence(basePath string, appFolder string, rsConfig models.RubricSh
 	logger.Printf("Applied held_out_tests.patch in container %s", container)
 
 	logger.Printf("Executing rubric command in container %s: %s", container, command)
-	output, err := execContainerCommand(container, appFolder, fmt.Sprintf("bash -lc %q", command), logger)
+	output, err := execContainerCommand(container, appFolder, command, logger)
 	if err != nil {
 		logger.Printf("Error running rubric command: %v\nOutput:\n%s", err, output)
 		return output, err
@@ -588,7 +588,7 @@ func runTestSequence(basePath string, appFolder string, rsConfig models.RubricSh
 
 func runOriginalSequence(basePath string, appFolder string, rsConfig models.RubricShellConfig, container string, command string, rerun bool, logger *log.Logger) (string, error) {
 	logger.Printf("Executing rubric command (ORIGINAL) in container %s: %s", container, command)
-	output, err := execContainerCommand(container, appFolder, fmt.Sprintf("bash -lc %q", command), logger)
+	output, err := execContainerCommand(container, appFolder, command, logger)
 	if err != nil {
 		logger.Printf("Error running rubric command (ORIGINAL): %v\nOutput:\n%s", err, output)
 		return output, err

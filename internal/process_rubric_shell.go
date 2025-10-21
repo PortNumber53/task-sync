@@ -282,6 +282,20 @@ func ProcessRubricShellStep(db *sql.DB, se *models.StepExec, logger *log.Logger,
 	if err != nil {
 		return fmt.Errorf("failed to load config: %w", err)
 	}
+	if taskSettings != nil {
+		if taskSettings.PassMarker != "" {
+			cfg.PassMarker = taskSettings.PassMarker
+		}
+		if taskSettings.FailMarker != "" {
+			cfg.FailMarker = taskSettings.FailMarker
+		}
+	}
+	if cfg.PassMarker == "" {
+		cfg.PassMarker = "#__PASS__#"
+	}
+	if cfg.FailMarker == "" {
+		cfg.FailMarker = "#__FAIL__#"
+	}
 	results := make(map[string]string) // Reset to string map for compatibility
 
 	// Determine app folder for running git commands inside the container

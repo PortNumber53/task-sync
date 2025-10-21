@@ -16,84 +16,84 @@ type Docker struct {
 // keys for held_out_test_clean_up. This provides backward compatibility with
 // earlier configs that used "held_out_test-clean_up".
 func (ts *TaskSettings) UnmarshalJSON(data []byte) error {
-    // Define an alias to avoid infinite recursion
-    type Alias TaskSettings
-    var aux Alias
-    if err := json.Unmarshal(data, &aux); err != nil {
-        return err
-    }
+	// Define an alias to avoid infinite recursion
+	type Alias TaskSettings
+	var aux Alias
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
 
-    // Copy back the parsed struct
-    *ts = TaskSettings(aux)
+	// Copy back the parsed struct
+	*ts = TaskSettings(aux)
 
-    // If HeldOutTestCleanUp not set via standard key, look for the hyphenated key
-    if ts.HeldOutTestCleanUp == "" {
-        var raw map[string]json.RawMessage
-        if err := json.Unmarshal(data, &raw); err == nil {
-            if v, ok := raw["held_out_test-clean_up"]; ok {
-                var s string
-                if err := json.Unmarshal(v, &s); err == nil {
-                    ts.HeldOutTestCleanUp = s
-                }
-            }
-        }
-    }
+	// If HeldOutTestCleanUp not set via standard key, look for the hyphenated key
+	if ts.HeldOutTestCleanUp == "" {
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(data, &raw); err == nil {
+			if v, ok := raw["held_out_test-clean_up"]; ok {
+				var s string
+				if err := json.Unmarshal(v, &s); err == nil {
+					ts.HeldOutTestCleanUp = s
+				}
+			}
+		}
+	}
 
-    return nil
+	return nil
 }
-
- 
 
 // TaskSettings holds the settings for a task.
 type TaskSettings struct {
-	Docker Docker `json:"docker"`
-	AssignContainers map[string]string `json:"assign_containers,omitempty"`
+	Docker             Docker            `json:"docker"`
+	PassMarker         string            `json:"pass_marker,omitempty"`
+	FailMarker         string            `json:"fail_marker,omitempty"`
+	AssignContainers   map[string]string `json:"assign_containers,omitempty"`
 	AssignedContainers map[string]string `json:"assigned_containers,omitempty"`
-	VolumeName string `json:"volume_name"`
-	AppFolder string `json:"app_folder"` // Stores the application folder path for docker_extract_volume
-	HeldOutTestCleanUp string `json:"held_out_test_clean_up,omitempty"` // Shell command to clean up held-out test changes for Golden container
-	Platform string `json:"platform,omitempty"` // Target platform for docker builds (e.g., linux/amd64)
+	VolumeName         string            `json:"volume_name"`
+	AppFolder          string            `json:"app_folder"`                       // Stores the application folder path for docker_extract_volume
+	HeldOutTestCleanUp string            `json:"held_out_test_clean_up,omitempty"` // Shell command to clean up held-out test changes for Golden container
+	Platform           string            `json:"platform,omitempty"`               // Target platform for docker builds (e.g., linux/amd64)
 	// Legacy containers array (kept for backward compatibility; we will not write to it going forward)
 	Containers []ContainerInfo `json:"containers,omitempty"`
 	// New canonical containers mapping stored in task.settings as containers_map
 	ContainersMap map[string]ContainerInfo `json:"containers_map,omitempty"`
 	// New location for docker run parameters
-	DockerRunParameters []string `json:"docker_run_parameters,omitempty"`
-	BasePath string `json:"base_path,omitempty"` // DEPRECATED: use tasks.local_path. Kept only for backward-compatible settings JSON reads.
-	Rubrics map[string]string `json:"rubrics,omitempty"` // Legacy: Stores rubric UUID -> hash
-	RubricSet map[string]string `json:"rubric_set,omitempty"` // New: criterionID -> hash including counter & command
+	DockerRunParameters []string          `json:"docker_run_parameters,omitempty"`
+	BasePath            string            `json:"base_path,omitempty"`  // DEPRECATED: use tasks.local_path. Kept only for backward-compatible settings JSON reads.
+	Rubrics             map[string]string `json:"rubrics,omitempty"`    // Legacy: Stores rubric UUID -> hash
+	RubricSet           map[string]string `json:"rubric_set,omitempty"` // New: criterionID -> hash including counter & command
 	// Add other fields as needed based on project requirements
 }
 
 // GetTaskSettings retrieves and unmarshals the settings for a given task.
 func GetTaskSettings(db *sql.DB, taskID int) (*TaskSettings, error) {
-    var settingsJSON sql.NullString
-    err := db.QueryRow("SELECT settings FROM tasks WHERE id = $1", taskID).Scan(&settingsJSON)
-    if err != nil {
-        if err == sql.ErrNoRows {
-            return &TaskSettings{}, nil // No task found, return empty settings
-        }
-        return nil, fmt.Errorf("failed to query task settings for task %d: %w", taskID, err)
-    }
+	var settingsJSON sql.NullString
+	err := db.QueryRow("SELECT settings FROM tasks WHERE id = $1", taskID).Scan(&settingsJSON)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return &TaskSettings{}, nil // No task found, return empty settings
+		}
+		return nil, fmt.Errorf("failed to query task settings for task %d: %w", taskID, err)
+	}
 
-    // Normalize legacy hyphenated cleanup key and persist if needed
-    if settingsJSON.Valid && settingsJSON.String != "" && settingsJSON.String != "null" {
-        if normalized, changed, nerr := normalizeHeldOutCleanupKeys(settingsJSON.String); nerr == nil && changed {
-            // Persist normalized JSON back to DB
-            if _, uerr := db.Exec("UPDATE tasks SET settings = $1, updated_at = NOW() WHERE id = $2", normalized, taskID); uerr == nil {
-                settingsJSON.String = normalized
-            }
-        }
-    }
+	// Normalize legacy hyphenated cleanup key and persist if needed
+	if settingsJSON.Valid && settingsJSON.String != "" && settingsJSON.String != "null" {
+		if normalized, changed, nerr := normalizeHeldOutCleanupKeys(settingsJSON.String); nerr == nil && changed {
+			// Persist normalized JSON back to DB
+			if _, uerr := db.Exec("UPDATE tasks SET settings = $1, updated_at = NOW() WHERE id = $2", normalized, taskID); uerr == nil {
+				settingsJSON.String = normalized
+			}
+		}
+	}
 
-    var settings TaskSettings
-    if settingsJSON.Valid && settingsJSON.String != "" && settingsJSON.String != "null" {
-        if err := json.Unmarshal([]byte(settingsJSON.String), &settings); err != nil {
-            return nil, fmt.Errorf("failed to unmarshal task settings for task %d: %w", taskID, err)
-        }
-    }
+	var settings TaskSettings
+	if settingsJSON.Valid && settingsJSON.String != "" && settingsJSON.String != "null" {
+		if err := json.Unmarshal([]byte(settingsJSON.String), &settings); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal task settings for task %d: %w", taskID, err)
+		}
+	}
 
-    return &settings, nil
+	return &settings, nil
 }
 
 // normalizeHeldOutCleanupKeys ensures the canonical key 'held_out_test_clean_up' is present
@@ -103,41 +103,41 @@ func GetTaskSettings(db *sql.DB, taskID int) (*TaskSettings, error) {
 // - If both exist -> remove hyphenated, keep underscored
 // Returns: normalized JSON string, whether a change was made, and error if any
 func normalizeHeldOutCleanupKeys(raw string) (string, bool, error) {
-    var m map[string]json.RawMessage
-    if err := json.Unmarshal([]byte(raw), &m); err != nil {
-        return "", false, err
-    }
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		return "", false, err
+	}
 
-    changed := false
-    const canon = "held_out_test_clean_up"
-    const legacy = "held_out_test-clean_up"
+	changed := false
+	const canon = "held_out_test_clean_up"
+	const legacy = "held_out_test-clean_up"
 
-    _, hasCanon := m[canon]
-    legacyVal, hasLegacy := m[legacy]
+	_, hasCanon := m[canon]
+	legacyVal, hasLegacy := m[legacy]
 
-    switch {
-    case hasLegacy && !hasCanon:
-        // Move legacy -> canon
-        m[canon] = legacyVal
-        delete(m, legacy)
-        changed = true
-    case hasLegacy && hasCanon:
-        // Drop legacy
-        delete(m, legacy)
-        changed = true
-    default:
-        // nothing to do
-    }
+	switch {
+	case hasLegacy && !hasCanon:
+		// Move legacy -> canon
+		m[canon] = legacyVal
+		delete(m, legacy)
+		changed = true
+	case hasLegacy && hasCanon:
+		// Drop legacy
+		delete(m, legacy)
+		changed = true
+	default:
+		// nothing to do
+	}
 
-    if !changed {
-        return raw, false, nil
-    }
+	if !changed {
+		return raw, false, nil
+	}
 
-    out, err := json.Marshal(m)
-    if err != nil {
-        return "", false, err
-    }
-    return string(out), true, nil
+	out, err := json.Marshal(m)
+	if err != nil {
+		return "", false, err
+	}
+	return string(out), true, nil
 }
 
 // UpdateTaskSettings marshals and saves the settings for a given task.

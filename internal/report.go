@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/PortNumber53/task-sync/pkg/models"
 )
 
 // ReportTaskJSON returns a structured JSON-friendly report for a given task ID.
@@ -77,7 +79,9 @@ func ReportTaskJSON(db *sql.DB, taskID int) (*TaskReport, error) {
 		var topLevel map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(step.Settings), &topLevel); err == nil {
 			if dependsOnRaw, ok := topLevel["depends_on"]; ok {
-				var deps []struct{ ID int `json:"id"` }
+				var deps []struct {
+					ID int `json:"id"`
+				}
 				if err := json.Unmarshal(dependsOnRaw, &deps); err == nil {
 					for _, dep := range deps {
 						dependencies[id] = append(dependencies[id], dep.ID)
@@ -86,7 +90,9 @@ func ReportTaskJSON(db *sql.DB, taskID int) (*TaskReport, error) {
 			}
 			for _, raw := range topLevel {
 				var nested struct {
-					DependsOn []struct{ ID int `json:"id"` } `json:"depends_on"`
+					DependsOn []struct {
+						ID int `json:"id"`
+					} `json:"depends_on"`
 				}
 				if err := json.Unmarshal(raw, &nested); err == nil {
 					for _, dep := range nested.DependsOn {
@@ -175,6 +181,33 @@ func ReportTaskJSON(db *sql.DB, taskID int) (*TaskReport, error) {
 	}
 	sortNodes(rootNodes)
 
+	cfg, errCfg := LoadConfig()
+	if errCfg != nil {
+		cfg = &Config{}
+	}
+	var taskSettings *models.TaskSettings
+	if db != nil {
+		ts, err := models.GetTaskSettings(db, taskID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get task settings: %w", err)
+		}
+		taskSettings = ts
+	}
+	if taskSettings != nil {
+		if taskSettings.PassMarker != "" {
+			cfg.PassMarker = taskSettings.PassMarker
+		}
+		if taskSettings.FailMarker != "" {
+			cfg.FailMarker = taskSettings.FailMarker
+		}
+	}
+	if cfg.PassMarker == "" {
+		cfg.PassMarker = "#__PASS__#"
+	}
+	if cfg.FailMarker == "" {
+		cfg.FailMarker = "#__FAIL__#"
+	}
+
 	return &TaskReport{
 		TaskID:      taskID,
 		TaskName:    taskName,
@@ -204,16 +237,32 @@ func ReportTask(db *sql.DB, taskID int) error {
 	cfg, errCfg := LoadConfig()
 	if errCfg != nil {
 		fmt.Printf("Debug: Failed to load config: %v\n", errCfg)
-		cfg = &Config{} // Fallback to default config
+		cfg = &Config{}
+	}
+	var taskSettings *models.TaskSettings
+	if db != nil {
+		ts, err := models.GetTaskSettings(db, taskID)
+		if err != nil {
+			return fmt.Errorf("failed to get task settings: %w", err)
+		}
+		taskSettings = ts
+	}
+	if taskSettings != nil {
+		if taskSettings.PassMarker != "" {
+			cfg.PassMarker = taskSettings.PassMarker
+		}
+		if taskSettings.FailMarker != "" {
+			cfg.FailMarker = taskSettings.FailMarker
+		}
+	}
+	if cfg.PassMarker == "" {
+		cfg.PassMarker = "#__PASS__#"
+	}
+	if cfg.FailMarker == "" {
+		cfg.FailMarker = "#__FAIL__#"
 	}
 	passMarker := cfg.PassMarker
-	if passMarker == "" {
-		passMarker = "#__PASS__#"
-	}
 	failMarker := cfg.FailMarker
-	if failMarker == "" {
-		failMarker = "#__FAIL__#"
-	}
 	// 1. Fetch the task name
 	var taskName string
 	err := db.QueryRow("SELECT name FROM tasks WHERE id = $1", taskID).Scan(&taskName)
@@ -450,40 +499,40 @@ func ReportTask(db *sql.DB, taskID int) error {
 	}
 	print(rootNodes, "")
 
-    // After the print function call, add summary of output sizes sorted by solution number
-    type solPair struct {
-        n    int
-        size int64
-    }
-    var sols []solPair
-    for patch, size := range sizeMap {
-        solNumStr := strings.TrimPrefix(strings.TrimSuffix(patch, ".patch"), "solution")
-        if n, err := strconv.Atoi(solNumStr); err == nil {
-            sols = append(sols, solPair{n: n, size: size})
-        }
-    }
-    sort.Slice(sols, func(i, j int) bool { return sols[i].n < sols[j].n })
+	// After the print function call, add summary of output sizes sorted by solution number
+	type solPair struct {
+		n    int
+		size int64
+	}
+	var sols []solPair
+	for patch, size := range sizeMap {
+		solNumStr := strings.TrimPrefix(strings.TrimSuffix(patch, ".patch"), "solution")
+		if n, err := strconv.Atoi(solNumStr); err == nil {
+			sols = append(sols, solPair{n: n, size: size})
+		}
+	}
+	sort.Slice(sols, func(i, j int) bool { return sols[i].n < sols[j].n })
 
-    // Compute maximum width for right-aligned numbers (with commas)
-    maxWidth := 0
-    for _, s := range sizeMap { // includes solutions, original, golden
-        if l := len(addCommas(s)); l > maxWidth {
-            maxWidth = l
-        }
-    }
+	// Compute maximum width for right-aligned numbers (with commas)
+	maxWidth := 0
+	for _, s := range sizeMap { // includes solutions, original, golden
+		if l := len(addCommas(s)); l > maxWidth {
+			maxWidth = l
+		}
+	}
 
-    for _, sp := range sols {
-        fmt.Printf("Solution %d combined output: %*s bytes\n", sp.n, maxWidth, addCommas(sp.size))
-    }
-    // Add Original (O) and Golden (G) combined output sizes
-    if size, ok := sizeMap["original"]; ok {
-        fmt.Printf("Original   combined output: %*s bytes\n", maxWidth, addCommas(size))
-    }
-    // Golden combined output: prefer 'golden' then fallback to 'golden.patch'
-    if size, ok := sizeMap["golden"]; ok {
-        fmt.Printf("Golden     combined output: %*s bytes\n", maxWidth, addCommas(size))
-    } else if size, ok := sizeMap["golden.patch"]; ok {
-        fmt.Printf("Golden     combined output: %*s bytes\n", maxWidth, addCommas(size))
-    }
-    return nil
+	for _, sp := range sols {
+		fmt.Printf("Solution %d combined output: %*s bytes\n", sp.n, maxWidth, addCommas(sp.size))
+	}
+	// Add Original (O) and Golden (G) combined output sizes
+	if size, ok := sizeMap["original"]; ok {
+		fmt.Printf("Original   combined output: %*s bytes\n", maxWidth, addCommas(size))
+	}
+	// Golden combined output: prefer 'golden' then fallback to 'golden.patch'
+	if size, ok := sizeMap["golden"]; ok {
+		fmt.Printf("Golden     combined output: %*s bytes\n", maxWidth, addCommas(size))
+	} else if size, ok := sizeMap["golden.patch"]; ok {
+		fmt.Printf("Golden     combined output: %*s bytes\n", maxWidth, addCommas(size))
+	}
+	return nil
 }

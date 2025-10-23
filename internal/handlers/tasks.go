@@ -77,6 +77,10 @@ func HandleTaskEntry() {
 		db := mustOpenDB()
 		defer db.Close()
 		HandleTaskGolden(db)
+	case "original":
+		db := mustOpenDB()
+		defer db.Close()
+		HandleTaskOriginal(db)
 	case "reset-containers":
 		db := mustOpenDB()
 		defer db.Close()
@@ -277,6 +281,16 @@ func HandleTaskGolden(db *sql.DB) {
 		os.Exit(1)
 	}
 	fmt.Printf("Task %d golden execution finished successfully.\n", taskID)
+}
+
+// HandleTaskOriginal runs the original workflow for a task.
+func HandleTaskOriginal(db *sql.DB) {
+	taskID := parseTaskID("original subcommand requires a task ID.")
+	if err := internal.RunTaskOriginal(db, taskID); err != nil {
+		fmt.Printf("Error running task original for task %d: %v\n", taskID, err)
+		os.Exit(1)
+	}
+	fmt.Printf("Task %d original execution finished successfully.\n", taskID)
 }
 
 // HandleTaskResetContainers resets containers and assignments for a task.

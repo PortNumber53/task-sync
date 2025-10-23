@@ -372,6 +372,8 @@ Available Commands:
   info       Show detailed information about a task
   list       List all tasks
   run        Run all steps for a specific task
+  golden     Run rubric_shell steps for a task against the Golden container only
+  original   Run rubric_shell steps for a task against the Original baseline only
   enable     Enable a task (status=active)
   disable    Disable a task (status=disabled)
 
@@ -381,16 +383,75 @@ Use "task-sync task <command> --help" for more information about a command.
 }
 
 func PrintTaskEnableHelp() {
-	helpText := `Enable a task by setting its status to 'active'.
+	helpText := `Enable a task (status=active).
 
 Usage:
   task-sync task enable TASK_ID
 
 Arguments:
   TASK_ID    ID of the task to enable
+  -h, --help Show this help message and exit
 
 Examples:
-  task-sync task enable 12`
+  # Enable task with ID 1
+  task-sync task enable 1
+
+  # Show this help message
+  task-sync task enable --help`
+	fmt.Println(helpText)
+}
+
+func PrintMigrateDownHelp() {
+	helpText := `Downgrade (revert) database migrations.
+
+Usage:
+  task-sync migrate down [--step N]
+
+Options:
+  --step N   Number of migrations to revert (default: all, confirmation required)
+  -h, --help Show this help message and exit
+
+Examples:
+  # Revert the most recent migration
+  task-sync migrate down --step 1
+
+  # Revert all migrations (confirmation required)
+  task-sync migrate down`
+	fmt.Println(helpText)
+}
+
+func PrintStepRunIDHelp() {
+	helpText := `Run a specific step by ID.
+
+Usage:
+  task-sync step run STEP_ID [--force] [--golden] [--original]
+
+Arguments:
+  STEP_ID    ID of the step to run
+
+Options:
+  --force    Force run even if hashes indicate up-to-date
+  --golden   Run only the Golden assignment for rubric_shell steps
+  --original Run only the Original assignment for rubric_shell steps
+  -h, --help Show this help message and exit`
+	fmt.Println(helpText)
+}
+
+func PrintTasksListHelp() {
+	helpText := `List all tasks in the system.
+
+Usage:
+  task-sync task list
+
+Options:
+  -h, --help Show this help message and exit
+
+Examples:
+  # List all tasks
+  task-sync task list
+
+  # Show this help message
+  task-sync task list --help`
 	fmt.Println(helpText)
 }
 
@@ -404,90 +465,26 @@ Arguments:
   TASK_ID    ID of the task to disable
 
 Examples:
-  task-sync task disable 7`
-	fmt.Println(helpText)
-}
-
-// PrintTaskRunIDHelp prints help for the task run command
-func PrintTaskRunIDHelp() {
-	fmt.Println("task run command help:")
-	fmt.Println("  Usage: task-sync task run <task_id>")
-	fmt.Println("  Description: Run all steps for a specific task by providing its ID.")
-}
-
-// PrintTasksListHelp prints help for the task list command
-func PrintTasksListHelp() {
-	helpText := `List all tasks in the system.
-
-Usage:
-  task-sync task list
-
-Options:
-  -h, --help  Show this help message and exit
-
-Examples:
-  # List all tasks
-  task-sync task list
+  # Disable task with ID 5
+  task-sync task disable 5
 
   # Show this help message
-  task-sync task list --help`
+  task-sync task disable --help`
 	fmt.Println(helpText)
 }
 
-// PrintServeHelp prints help for the serve command
-func PrintServeHelp() {
-	helpText := `Start the task-sync API server.
+func PrintTaskRunIDHelp() {
+	helpText := `Run all steps for a specific task.
 
 Usage:
-  task-sync serve [--remote]
+  task-sync task run TASK_ID [--golden] [--original]
+
+Arguments:
+  TASK_ID    ID of the task to run
 
 Options:
-  --remote    Listen on all network interfaces (default: localhost only)
-  -h, --help  Show this help message and exit
-
-Examples:
-  # Start server on localhost only (default)
-  task-sync serve
-
-  # Start server on all network interfaces
-  task-sync serve --remote`
-	fmt.Println(helpText)
-}
-
-// PrintStepRunIDHelp prints help for the step run command
-func PrintStepRunIDHelp() {
-	fmt.Println("step run command help:")
-	fmt.Println("  Usage: task-sync step run <step_id>")
-	fmt.Println("  Description: Run a specific step by providing its ID.")
-}
-
-// PrintMigrateDownHelp prints help for the migrate down command
-func PrintMigrateDownHelp() {
-	helpText := `Downgrade (revert) database migrations. By default, this will revert all migrations (dangerous!).
-
-Usage:
-  task-sync migrate down [--step COUNT] [--yes]
-
-Options:
-  --step COUNT   Revert the specified number of migrations (partial downgrade)
-  --yes          Skip the confirmation prompt (for automation)
-  -h, --help     Show this help message and exit
-
-Examples:
-  # Downgrade the last migration (safe)
-  task-sync migrate down --step 1
-
-  # Downgrade the last 3 migrations
-  task-sync migrate down --step 3
-
-  # Downgrade all migrations (dangerous!)
-  task-sync migrate down
-
-  # Downgrade without confirmation prompt
-  task-sync migrate down --step 1 --yes
-
-WARNING:
-  Running 'migrate down' without --step will revert ALL migrations and may result in DATA LOSS.
-  Always use --step unless you are sure you want to reset the entire database.`
+  --golden   Run rubric_shell steps in Golden mode only (in addition to default solutions)
+  --original Run rubric_shell steps in Original mode only (in addition to default solutions)
+  -h, --help Show this help message and exit`
 	fmt.Println(helpText)
 }

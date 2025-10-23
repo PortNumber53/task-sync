@@ -1,15 +1,14 @@
 package handlers
 
 import (
-	"database/sql"
-	"fmt"
-	"io"
-	"os"
-	"strconv"
+    "database/sql"
+    "fmt"
+    "io"
+    "os"
+    "strconv"
 
-	helpPkg "github.com/PortNumber53/task-sync/help"
-	"github.com/PortNumber53/task-sync/internal"
-	"github.com/PortNumber53/task-sync/pkg/models"
+    helpPkg "github.com/PortNumber53/task-sync/help"
+    "github.com/PortNumber53/task-sync/internal"
 )
 
 // HandleStepCleanupRubricShells removes generated rubric shell steps for a parent step ID.
@@ -74,82 +73,66 @@ func HandleStepRun(db *sql.DB) {
 
 // HandleStepGolden runs a rubric_shell step in golden-only mode.
 func HandleStepGolden(db *sql.DB) {
-	if len(os.Args) < 4 {
-		fmt.Println("Error: golden subcommand requires a step ID.")
-		helpPkg.PrintStepGoldenHelp()
-		os.Exit(1)
-	}
-
-	stepIDStr := os.Args[3]
-	stepID, err := strconv.Atoi(stepIDStr)
-	if err != nil {
-		fmt.Printf("Error: invalid step ID '%s'. Must be an integer.\n", stepIDStr)
-		os.Exit(1)
-	}
-
-	force := false
-	for i := 4; i < len(os.Args); i++ {
-		switch os.Args[i] {
-		case "--force":
-			force = true
-		case "-h", "--help":
-			helpPkg.PrintStepGoldenHelp()
-			os.Exit(0)
-		}
-	}
-
-	var logWriter io.Writer = os.Stdout
-	internal.InitStepLogger(logWriter)
-	models.InitStepLogger(logWriter)
-
-	restore := internal.SetRubricRunModeForCLI("golden-only")
-	defer restore()
-
-	fmt.Printf("Running step ID %d in Golden-only mode...\n", stepID)
-	if err := internal.ProcessSpecificStep(db, stepID, force, true /*golden*/, false /*original*/); err != nil {
-		fmt.Printf("Error processing step: %v\n", err)
-		os.Exit(1)
-	}
-	fmt.Println("Step (Golden-only) processed successfully.")
+    handleStepMode(db, "golden-only", helpPkg.PrintStepGoldenHelp)
 }
 
 // HandleStepOriginal runs a rubric_shell step in original-only mode.
 func HandleStepOriginal(db *sql.DB) {
-	if len(os.Args) < 4 {
-		fmt.Println("Error: original subcommand requires a step ID.")
-		helpPkg.PrintStepOriginalHelp()
-		os.Exit(1)
-	}
+    handleStepMode(db, "original-only", helpPkg.PrintStepOriginalHelp)
+}
 
-	stepIDStr := os.Args[3]
-	stepID, err := strconv.Atoi(stepIDStr)
-	if err != nil {
-		fmt.Printf("Error: invalid step ID '%s'. Must be an integer.\n", stepIDStr)
-		os.Exit(1)
-	}
+// handleStepMode parses args, ensures loggers, sets run mode, and processes a step for the given mode.
+func handleStepMode(db *sql.DB, mode string, printHelp func()) {
+    if len(os.Args) < 4 {
+        fmt.Printf("Error: %s subcommand requires a step ID.\n", mode)
+        printHelp()
+        os.Exit(1)
+    }
 
-	force := false
-	for i := 4; i < len(os.Args); i++ {
-		switch os.Args[i] {
-		case "--force":
-			force = true
-		case "-h", "--help":
-			helpPkg.PrintStepOriginalHelp()
-			os.Exit(0)
-		}
-	}
+    // Help flag check on tail args
+    for i := 3; i < len(os.Args); i++ {
+        if os.Args[i] == "-h" || os.Args[i] == "--help" {
+            printHelp()
+            os.Exit(0)
+        }
+    }
 
-	var logWriter io.Writer = os.Stdout
-	internal.InitStepLogger(logWriter)
-	models.InitStepLogger(logWriter)
+    stepIDStr := os.Args[3]
+    stepID, err := strconv.Atoi(stepIDStr)
+    if err != nil {
+        fmt.Printf("Error: invalid step ID '%s'. Must be an integer.\n", stepIDStr)
+        os.Exit(1)
+    }
 
-	restore := internal.SetRubricRunModeForCLI("original-only")
-	defer restore()
+    force := false
+    for i := 4; i < len(os.Args); i++ {
+        switch os.Args[i] {
+        case "--force":
+            force = true
+        }
+    }
 
-	fmt.Printf("Running step ID %d in Original-only mode...\n", stepID)
-	if err := internal.ProcessSpecificStep(db, stepID, force, false /*golden*/, true /*original*/); err != nil {
-		fmt.Printf("Error processing step: %v\n", err)
-		os.Exit(1)
-	}
-	fmt.Println("Step (Original-only) processed successfully.")
+    // Ensure loggers once
+    var logWriter io.Writer = os.Stdout
+    _ = logWriter // keep consistency with prior pattern; EnsureStepLogger uses os.Stdout
+    internal.EnsureStepLogger()
+
+    restore := internal.SetRubricRunModeForCLI(mode)
+    defer restore()
+
+    golden := mode == "golden-only"
+    original := mode == "original-only"
+
+    fmt.Printf("Running step ID %d in %s mode...\n", stepID, mode)
+    if err := internal.ProcessSpecificStep(db, stepID, force, golden, original); err != nil {
+        fmt.Printf("Error processing step: %v\n", err)
+        os.Exit(1)
+    }
+    if golden {
+        fmt.Println("Step (Golden-only) processed successfully.")
+    } else if original {
+        fmt.Println("Step (Original-only) processed successfully.")
+    } else {
+        fmt.Println("Step processed successfully.")
+    }
 }

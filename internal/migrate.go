@@ -49,7 +49,16 @@ var godotenvLoad = godotenv.Load
 
 // InitStepLogger initializes the package-level step logger.
 func InitStepLogger(writer io.Writer) {
-	stepLogger = log.New(writer, "[StepExecutor] ", log.LstdFlags)
+    stepLogger = log.New(writer, "[StepExecutor] ", log.LstdFlags)
+}
+
+// EnsureStepLogger initializes the internal and models loggers if not already set.
+func EnsureStepLogger() {
+    if stepLogger == nil {
+        InitStepLogger(os.Stdout)
+    }
+    // Always ensure the models package logger is initialized
+    models.InitStepLogger(os.Stdout)
 }
 
 // RunAPIServer starts the Gin server and prints environment/setup info

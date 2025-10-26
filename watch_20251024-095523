@@ -1,0 +1,64 @@
+Every 1.0s: go run main.go task report 14                                                                MacBookPro: 09:55:23
+                                                                                                                in 0.493s (0)
+14-Microsoft/RulesEngine                                                                                                     
+├──  1593 Check files exists                                                                                                 
+╰──  1594 Build for image                                                                                                    
+    ├──  1596 Start Docker pool                                                                                              
+    │   ╰──  1597 Import rubrics                                                                                             
+    │       ╰──  1598 Create rubric shells                                                                                   
+    │               1  2  3  4  O  G                                                                                         
+    │           ├── ❔ ❔ ❔ ❔ ❔ ❔  1601 82d10266-d82a-40da-88c3-33be5496597c                                             
+    │           ├── ❔ ❔ ❔ ❔ ❔ ❔  1602 74b2215c-38c2-4b6a-87b2-d3f4caf8e949                                             
+    │           ├── ❔ ❔ ❔ ❔ ❔ ❔  1603 b9962452-330d-42e6-aed8-fc7127c002ee                                             
+    │           ├── ❔ ❔ ❔ ❔ ❔ ❔  1604 dca20a12-f08b-4306-8e55-924e50c30f49                                             
+    │           ├── ❔ ❔ ❔ ❔ ❔ ❔  1605 90690a3a-aec3-4a59-bfce-42e7b7168e87                                             
+    │           ├── ❔ ❔ ❔ ❔ ❔ ❔  1606 799f74a1-94c5-4daf-b9a6-1607e1b75f8c                                             
+    │           ├── ❔ ❔ ❔ ❔ ❔ ❔  1607 c43a2dca-858d-415b-b7bf-425ac60b3315                                             
+    │           ├── ❔ ❔ ❔ ❔ ❔ ❔  1608 24d4d83d-6587-4693-9529-ce91ad949d55                                             
+    │           ├── ❔ ❔ ❔ ❔ ❔ ❔  1609 b7de60c4-1302-485d-b0f7-2121995675a5                                             
+    │           ├── ❔ ❔ ❔ ❔ ❔ ❔  1610 e6a85188-0fcd-4c4d-8909-ad7795ae2490                                             
+    │           ├── ❔ ❔ ❔ ❔ ❔ ❔  1611 fffd5652-7af6-4f60-85dd-3a47533be2d4                                             
+    │           ├── ❔ ❔ ❔ ❔ ❔ ❔  1612 ba420ada-bc03-4a9c-a3f6-f48eaaa3f301                                             
+    │           ├── ❔ ❔ ❔ ❔ ❔ ❔  1613 3ea00b5a-93d5-47e9-9be5-23905bf03939                                             
+    │           ├── ❔ ❔ ❔ ❔ ❔ ❔  1614 20af8aa2-694b-4d9e-9341-7783d3c9d495                                             
+    │           ├── ❔ ❔ ❔ ❔ ❔ ❔  1615 e45c47f4-50c2-4c7f-9b2c-139d296206b3                                             
+    │           ╰── ❔ ❔ ❔ ❔ ❔ ❔  1616 27d909b2-797f-4a5f-adf2-c35cb9024f7b                                             
+    ╰──  1599 Extract App folder                                                                                             
+        ╰──  1600 Run pool with volumes                                                                                      
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             
+                                                                                                                             

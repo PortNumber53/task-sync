@@ -579,20 +579,7 @@ func runTestSequence(workspaceBasePath string, sharedBasePath string, appFolder 
 		}
 	}
 
-	prePatchReportedFail := false
-
-	if patch == "golden.patch" {
-		if strings.TrimSpace(heldOutCleanup) != "" {
-			logger.Printf("[GOLDEN] Running held_out_test_clean_up in container %s: %s", container, heldOutCleanup)
-			if _, err := execContainerCommand(container, appFolder, heldOutCleanup, logger); err != nil {
-				logger.Printf("[GOLDEN] WARNING: held_out_test_clean_up failed: %v", err)
-			} else {
-				logger.Printf("[GOLDEN] held_out_test_clean_up completed successfully")
-			}
-		} else {
-			logger.Printf("[GOLDEN] No held_out_test_clean_up configured; skipping Golden cleanup step")
-		}
-	}
+    prePatchReportedFail := false
 
 	cleanupCmds := []string{
 		"sync && git checkout -- .",
@@ -618,28 +605,28 @@ func runTestSequence(workspaceBasePath string, sharedBasePath string, appFolder 
 		}
 	}
 
-	// 1. Apply solution patch (skip for golden)
-	if _, ok := rsConfig.Files[patch]; ok {
-		containerPatchPath := "/tmp/" + patch
-		cpOut, cpErr := exec.Command("docker", "cp", filepath.Join(sharedBasePath, patch), fmt.Sprintf("%s:%s", container, containerPatchPath)).CombinedOutput()
-		if cpErr != nil {
-			appendOutput("solution patch copy output", string(cpOut))
-			logger.Printf("ERROR: Failed to copy solution patch %s into container %s: %v\nOutput: %s", patch, container, cpErr, string(cpOut))
-			appendErr(fmt.Errorf("copy solution patch %s failed: %w", patch, cpErr))
-		} else {
-			if out, err := execContainerCommand(container, appFolder, fmt.Sprintf("git apply %s", containerPatchPath), logger); err != nil {
-				appendOutput("solution patch apply output", out)
-				logger.Printf("ERROR: Solution patch %s apply failed for criterion %s: %v\nOutput: %s", patch, rsConfig.CriterionID, err, out)
-				appendErr(fmt.Errorf("solution patch %s apply failed: %w", patch, err))
-			} else {
-				appendOutput("solution patch apply output", out)
-				logger.Printf("Applied solution patch %s in container %s", patch, container)
-			}
-		}
-	} else {
-		logger.Printf("Solution patch '%s' not found in rsConfig.Files", patch)
-		appendErr(fmt.Errorf("solution patch '%s' not found in rsConfig.Files", patch))
-	}
+    // 1. Apply solution/golden patch (with fallbacks)
+    if _, ok := rsConfig.Files[patch]; ok {
+        containerPatchPath := "/tmp/" + patch
+        cpOut, cpErr := exec.Command("docker", "cp", filepath.Join(sharedBasePath, patch), fmt.Sprintf("%s:%s", container, containerPatchPath)).CombinedOutput()
+        if cpErr != nil {
+            appendOutput("solution patch copy output", string(cpOut))
+            logger.Printf("ERROR: Failed to copy solution patch %s into container %s: %v\nOutput: %s", patch, container, cpErr, string(cpOut))
+            appendErr(fmt.Errorf("copy solution patch %s failed: %w", patch, cpErr))
+        } else {
+            if out, err := applyPatchWithFallback(container, appFolder, containerPatchPath, logger); err != nil {
+                appendOutput("solution patch apply output", out)
+                logger.Printf("ERROR: Solution patch %s apply failed for criterion %s: %v\nOutput: %s", patch, rsConfig.CriterionID, err, out)
+                appendErr(fmt.Errorf("solution patch %s apply failed: %w", patch, err))
+            } else {
+                appendOutput("solution patch apply output", out)
+                logger.Printf("Applied solution patch %s in container %s", patch, container)
+            }
+        }
+    } else {
+        logger.Printf("Solution patch '%s' not found in rsConfig.Files", patch)
+        appendErr(fmt.Errorf("solution patch '%s' not found in rsConfig.Files", patch))
+    }
 
 	// 2. Apply held_out_tests.patch
 	fullHeldOutTestsPath := filepath.Join(sharedBasePath, "held_out_tests.patch")
@@ -708,20 +695,33 @@ func runTestSequence(workspaceBasePath string, sharedBasePath string, appFolder 
 	}
 
 	// 4. Run rubric command
-    logger.Printf("Executing rubric command in container %s: %s", container, command)
-    output, err := execContainerCommand(container, appFolder, command, logger)
-    appendOutput("rubric command output", output)
-    if failMarker != "" && strings.Contains(output, failMarker) {
-        logger.Printf("Detected fail marker '%s' in rubric command output for patch %s", failMarker, patch)
-    }
+	logger.Printf("Executing rubric command in container %s: %s", container, command)
+	output, err := execContainerCommand(container, appFolder, command, logger)
+	appendOutput("rubric command output", output)
+	if failMarker != "" && strings.Contains(output, failMarker) {
+		logger.Printf("Detected fail marker '%s' in rubric command output for patch %s", failMarker, patch)
+	}
 	if err != nil {
-		logger.Printf("Error running rubric command: %v\nOutput:\n%s", err, output)
+		logger.Printf("Error running rubric command: %v\\nOutput:\\n%s", err, output)
 		appendErr(fmt.Errorf("rubric command failed: %w", err))
+	}
+
+	// 5. Golden post-run cleanup of held-out tests (best-effort)
+	if patch == "golden.patch" {
+		if strings.TrimSpace(heldOutCleanup) != "" {
+			logger.Printf("[GOLDEN] Post-run held_out_test_clean_up in container %s: %s", container, heldOutCleanup)
+			if _, err := execContainerCommand(container, appFolder, heldOutCleanup, logger); err != nil {
+				logger.Printf("[GOLDEN] WARNING: held_out_test_clean_up failed post-run: %v", err)
+			} else {
+				logger.Printf("[GOLDEN] held_out_test_clean_up completed successfully post-run")
+			}
+		} else {
+			logger.Printf("[GOLDEN] No held_out_test_clean_up configured; skipping Golden post-run cleanup step")
+		}
 	}
 
 	return combinedOutput.String(), getCombinedError()
 }
-
 func runOriginalSequence(basePath string, appFolder string, rsConfig models.RubricShellConfig, container string, command string, rerun bool, logger *log.Logger) (string, error) {
 	var combinedOutput strings.Builder
 	appendOutput := func(section string, out string) {
@@ -842,6 +842,31 @@ func runOriginalSequence(basePath string, appFolder string, rsConfig models.Rubr
 		logger.Printf("Error running rubric command (ORIGINAL): %v\nOutput:\n%s", err, output)
 	}
 	return combinedOutput.String(), getCombinedError()
+}
+
+// applyPatchWithFallback attempts multiple git apply strategies to improve resilience to
+// whitespace and context issues. Returns combined output of attempts and final error (nil on success).
+func applyPatchWithFallback(container, appFolder, containerPatchPath string, logger *log.Logger) (string, error) {
+    // Try plain apply first
+    out1, err1 := execContainerCommand(container, appFolder, fmt.Sprintf("git apply %s", containerPatchPath), logger)
+    if err1 == nil {
+        return out1, nil
+    }
+    // Retry ignoring whitespace changes
+    out2, err2 := execContainerCommand(container, appFolder, fmt.Sprintf("git apply --ignore-space-change --whitespace=nowarn %s", containerPatchPath), logger)
+    if err2 == nil {
+        return strings.TrimSpace(out1 + "\n" + out2), nil
+    }
+    // As a last resort, attempt a 3-way merge apply
+    out3, err3 := execContainerCommand(container, appFolder, fmt.Sprintf("git apply --3way --whitespace=nowarn %s", containerPatchPath), logger)
+    if err3 == nil {
+        return strings.TrimSpace(out1 + "\n" + out2 + "\n" + out3), nil
+    }
+    combined := strings.TrimSpace(out1 + "\n" + out2 + "\n" + out3)
+    if combined == "" {
+        combined = "(no output)"
+    }
+    return combined, err3
 }
 
 // parsePatchTouchedPaths reads a unified diff patch file at basePath/patchFileName and

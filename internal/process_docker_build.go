@@ -11,29 +11,12 @@ import (
 	"github.com/PortNumber53/task-sync/pkg/models"
 )
 
-// processDockerBuildSteps processes docker build steps for active tasks
-func processDockerBuildSteps(db *sql.DB, stepLogger *log.Logger, stepID int) {
+// processDockerBuildSteps processes docker build steps for active tasks or a specific step.
+func processDockerBuildSteps(db *sql.DB, stepLogger *log.Logger, se *models.StepExec) error {
 	var steps []models.StepExec
-	var err error
 
-	if stepID != 0 {
-		var step models.StepExec
-		query := `
-            SELECT s.id, s.task_id, s.title, s.settings, COALESCE(t.local_path, '') AS base_path
-            FROM steps s
-            JOIN tasks t ON s.task_id = t.id
-            WHERE s.id = $1 AND s.settings ? 'docker_build'
-        `
-		err = db.QueryRow(query, stepID).Scan(&step.StepID, &step.TaskID, &step.Title, &step.Settings, &step.BasePath)
-		if err != nil {
-			if err == sql.ErrNoRows {
-				stepLogger.Printf("Step %d not found or not a docker_build step.", stepID)
-				return
-			}
-			stepLogger.Printf("Failed to query specific step %d: %v", stepID, err)
-			return
-		}
-		steps = append(steps, step)
+	if se != nil && se.StepID != 0 {
+		steps = append(steps, *se)
 	} else {
 		query := `
             SELECT s.id, s.task_id, s.title, s.settings, COALESCE(t.local_path, '') AS base_path
@@ -45,7 +28,7 @@ func processDockerBuildSteps(db *sql.DB, stepLogger *log.Logger, stepID int) {
 		rows, err := db.Query(query)
 		if err != nil {
 			stepLogger.Printf("Failed to query active docker_build steps: %v", err)
-			return
+			return nil
 		}
 		defer rows.Close()
 
@@ -155,39 +138,43 @@ func processDockerBuildSteps(db *sql.DB, stepLogger *log.Logger, stepID int) {
 		// Log config.ImageID and config.ImageTag after loading config
 		stepLogger.Printf("Step %d: Loaded config.ImageID = '%s', config.ImageTag = '%s' before Docker inspect.", step.StepID, config.ImageID, config.ImageTag)
 
-		buildNeeded := false
-		cmdInspect := exec.Command("docker", "image", "inspect", config.ImageTag)
-		outputInspect, errInspect := cmdInspect.Output()
-		if errInspect != nil {
-			stepLogger.Printf("Step %d: Docker image inspect failed for tag %s: %v. Will trigger build.", step.StepID, config.ImageTag, errInspect)
-			buildNeeded = true
+		buildNeeded := config.Force
+		if config.Force {
+			stepLogger.Printf("Step %d: Force flag set; docker build will run without cache regardless of existing image.", step.StepID)
 		} else {
-			var inspectResult []map[string]interface{}
-			if json.Unmarshal(outputInspect, &inspectResult) == nil && len(inspectResult) > 0 {
-				id, ok := inspectResult[0]["Id"].(string)
-				stepLogger.Printf("Step %d: Docker inspect: image tag = %s, docker id = %s, config.ImageID = %s", step.StepID, config.ImageTag, id, config.ImageID)
-				if !ok {
-					stepLogger.Printf("Step %d: Could not extract Docker image ID from inspect. Will trigger build.", step.StepID)
-					buildNeeded = true
-				} else if strings.TrimPrefix(id, "sha256:") != strings.TrimPrefix(config.ImageID, "sha256:") {
-					stepLogger.Printf("Step %d: Docker image ID mismatch: docker inspect ID '%s', config.ImageID '%s'. Will trigger build.", step.StepID, id, config.ImageID)
-					buildNeeded = true
-				} else {
-					stepLogger.Printf("Step %d: Docker image ID matches: docker inspect ID '%s', config.ImageID '%s'. No build needed based on image ID.", step.StepID, id, config.ImageID)
-				}
+			cmdInspect := exec.Command("docker", "image", "inspect", config.ImageTag)
+			outputInspect, errInspect := cmdInspect.Output()
+			if errInspect != nil {
+				stepLogger.Printf("Step %d: Docker image inspect failed for tag %s: %v. Will trigger build.", step.StepID, config.ImageTag, errInspect)
+				buildNeeded = true
 			} else {
-				stepLogger.Printf("Step %d: Docker inspect: could not parse inspect result for tag %s. Will trigger build.", step.StepID, config.ImageTag)
+				var inspectResult []map[string]interface{}
+				if json.Unmarshal(outputInspect, &inspectResult) == nil && len(inspectResult) > 0 {
+					id, ok := inspectResult[0]["Id"].(string)
+					stepLogger.Printf("Step %d: Docker inspect: image tag = %s, docker id = %s, config.ImageID = %s", step.StepID, config.ImageTag, id, config.ImageID)
+					if !ok {
+						stepLogger.Printf("Step %d: Could not extract Docker image ID from inspect. Will trigger build.", step.StepID)
+						buildNeeded = true
+					} else if strings.TrimPrefix(id, "sha256:") != strings.TrimPrefix(config.ImageID, "sha256:") {
+						stepLogger.Printf("Step %d: Docker image ID mismatch: docker inspect ID '%s', config.ImageID '%s'. Will trigger build.", step.StepID, id, config.ImageID)
+						buildNeeded = true
+					} else {
+						stepLogger.Printf("Step %d: Docker image ID matches: docker inspect ID '%s', config.ImageID '%s'. No build needed based on image ID.", step.StepID, id, config.ImageID)
+					}
+				} else {
+					stepLogger.Printf("Step %d: Docker inspect: could not parse inspect result for tag %s. Will trigger build.", step.StepID, config.ImageTag)
+					buildNeeded = true
+				}
+			}
+
+			filesChanged, err := models.CheckFileHashChanges(step.BasePath, config.Triggers.Files, stepLogger)
+			if err != nil {
+				stepLogger.Printf("Step %d: Error checking file hashes: %v. Triggering build.", step.StepID, err)
 				buildNeeded = true
 			}
-		}
-
-		filesChanged, err := models.CheckFileHashChanges(step.BasePath, config.Triggers.Files, stepLogger)
-		if err != nil {
-			stepLogger.Printf("Step %d: Error checking file hashes: %v. Triggering build.", step.StepID, err)
-			buildNeeded = true
-		}
-		if filesChanged {
-			buildNeeded = true
+			if filesChanged {
+				buildNeeded = true
+			}
 		}
 
 		if buildNeeded {
@@ -216,7 +203,7 @@ func processDockerBuildSteps(db *sql.DB, stepLogger *log.Logger, stepID int) {
 			}
 			// Prepare persistMap with only files hashes
 			persistMap := make(map[string]interface{})
-			persistMap["triggers"] = map[string]interface{}{ "files": config.Triggers.Files }
+			persistMap["triggers"] = map[string]interface{}{"files": config.Triggers.Files}
 			// add any other allowed fields here
 			settingsMap["docker_build"], _ = json.Marshal(persistMap)
 			updatedSettings, _ := json.Marshal(settingsMap)
@@ -230,4 +217,6 @@ func processDockerBuildSteps(db *sql.DB, stepLogger *log.Logger, stepID int) {
 			stepLogger.Printf("Step %d: Docker image '%s:%s' is ready. Build skipped.\n", step.StepID, config.ImageTag, config.ImageID)
 		}
 	}
+
+	return nil
 }

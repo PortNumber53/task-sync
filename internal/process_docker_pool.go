@@ -89,7 +89,9 @@ func processDockerPoolSteps(db *sql.DB, stepID int) error {
 		{
 			out, err := exec.Command("docker", "image", "inspect", imageTag).CombinedOutput()
 			if err == nil {
-				var imgs []struct{ Id string `json:"Id"` }
+				var imgs []struct {
+					Id string `json:"Id"`
+				}
 				if json.Unmarshal(out, &imgs) == nil && len(imgs) > 0 {
 					expectedImageID = imgs[0].Id
 				}
@@ -229,8 +231,21 @@ func processDockerPoolSteps(db *sql.DB, stepID int) error {
 		postImageArgs := []string{}
 		for _, param := range dockerRunParams {
 			replacedParam := strings.Replace(param, "%%IMAGETAG%%", imageTag, -1)
-			if replacedParam != "--rm" {
-				processedDockerRunParams = append(processedDockerRunParams, strings.Fields(replacedParam)...)
+			if replacedParam == "--rm" {
+				continue
+			}
+			parts := strings.Fields(replacedParam)
+			for i := 0; i < len(parts); i++ {
+				token := parts[i]
+				if token == "--network" {
+					// Skip this token and the following network name if present.
+					i++
+					continue
+				}
+				if strings.HasPrefix(token, "--network=") {
+					continue
+				}
+				processedDockerRunParams = append(processedDockerRunParams, token)
 			}
 		}
 
@@ -295,77 +310,81 @@ func processDockerPoolSteps(db *sql.DB, stepID int) error {
 			if _, exists := runningContainers[key]; exists {
 				continue
 			}
-			            // Deterministic container name per task and key for stable reuse (shared with docker_volume_pool)
-            containerName := models.GenerateDVContainerNameForBase(step.TaskID, key)
-            // Also support legacy name used previously to avoid duplicates during transition
-            legacyName := fmt.Sprintf("tasksync_%d_%s", step.TaskID, key)
-            candidates := []string{containerName, legacyName}
+			// Deterministic container name per task and key for stable reuse (shared with docker_volume_pool)
+			containerName := models.GenerateDVContainerNameForBase(step.TaskID, key)
+			// Also support legacy name used previously to avoid duplicates during transition
+			legacyName := fmt.Sprintf("tasksync_%d_%s", step.TaskID, key)
+			candidates := []string{containerName, legacyName}
 
-            // If a container with any candidate name exists, try to reuse it
-            reused := false
-            for _, name := range candidates {
-                out, err := exec.Command("docker", "inspect", name).CombinedOutput()
-                if err != nil {
-                    continue
-                }
-                var inspectResult []struct {
-                    Image string `json:"Image"`
-                    State struct { Running bool `json:"Running"` } `json:"State"`
-                    ID    string `json:"Id"`
-                }
-                if json.Unmarshal(out, &inspectResult) == nil && len(inspectResult) > 0 {
-                    imgID := inspectResult[0].Image
-                    running := inspectResult[0].State.Running
-                    id := inspectResult[0].ID
-                    // Remove only on true mismatch when both are non-empty
-                    if expectedImageID != "" && imgID != "" && imgID != expectedImageID {
-                        models.StepLogger.Printf("Step %d: removing candidate container %s (key=%s) due to image mismatch: have=%s want=%s", step.StepID, name, key, imgID, expectedImageID)
-                        exec.Command("docker", "rm", "-f", name).Run()
-                        continue
-                    }
-                    // Image OK: reuse
-                    if running {
-                        // Keep the existing container name for stability (no auto-rename)
-                        runningContainers[key] = models.ContainerInfo{ContainerID: id, ContainerName: name}
-                        usedIDs[id] = true
-                        reused = true
-                        break
-                    }
-                    if out2, sErr := exec.Command("docker", "start", name).CombinedOutput(); sErr == nil {
-                        models.StepLogger.Printf("Step %d: started existing container for key %s: %s", step.StepID, key, strings.TrimSpace(string(out2)))
-                        if out3, e2 := exec.Command("docker", "inspect", name).CombinedOutput(); e2 == nil {
-                            var res2 []struct{ ID string `json:"Id"` }
-                            if json.Unmarshal(out3, &res2) == nil && len(res2) > 0 {
-                                id2 := res2[0].ID
-                                // Keep the existing container name for stability (no auto-rename)
-                                runningContainers[key] = models.ContainerInfo{ContainerID: id2, ContainerName: name}
-                                usedIDs[id2] = true
-                                reused = true
-                                break
-                            }
-                        }
-                    } else {
-                        models.StepLogger.Printf("Step %d: failed to start existing container %s for key %s: %v Output: %s", step.StepID, name, key, sErr, string(out2))
-                    }
-                }
-            }
-            if reused {
-                continue
-            }
+			// If a container with any candidate name exists, try to reuse it
+			reused := false
+			for _, name := range candidates {
+				out, err := exec.Command("docker", "inspect", name).CombinedOutput()
+				if err != nil {
+					continue
+				}
+				var inspectResult []struct {
+					Image string `json:"Image"`
+					State struct {
+						Running bool `json:"Running"`
+					} `json:"State"`
+					ID string `json:"Id"`
+				}
+				if json.Unmarshal(out, &inspectResult) == nil && len(inspectResult) > 0 {
+					imgID := inspectResult[0].Image
+					running := inspectResult[0].State.Running
+					id := inspectResult[0].ID
+					// Remove only on true mismatch when both are non-empty
+					if expectedImageID != "" && imgID != "" && imgID != expectedImageID {
+						models.StepLogger.Printf("Step %d: removing candidate container %s (key=%s) due to image mismatch: have=%s want=%s", step.StepID, name, key, imgID, expectedImageID)
+						exec.Command("docker", "rm", "-f", name).Run()
+						continue
+					}
+					// Image OK: reuse
+					if running {
+						// Keep the existing container name for stability (no auto-rename)
+						runningContainers[key] = models.ContainerInfo{ContainerID: id, ContainerName: name}
+						usedIDs[id] = true
+						reused = true
+						break
+					}
+					if out2, sErr := exec.Command("docker", "start", name).CombinedOutput(); sErr == nil {
+						models.StepLogger.Printf("Step %d: started existing container for key %s: %s", step.StepID, key, strings.TrimSpace(string(out2)))
+						if out3, e2 := exec.Command("docker", "inspect", name).CombinedOutput(); e2 == nil {
+							var res2 []struct {
+								ID string `json:"Id"`
+							}
+							if json.Unmarshal(out3, &res2) == nil && len(res2) > 0 {
+								id2 := res2[0].ID
+								// Keep the existing container name for stability (no auto-rename)
+								runningContainers[key] = models.ContainerInfo{ContainerID: id2, ContainerName: name}
+								usedIDs[id2] = true
+								reused = true
+								break
+							}
+						}
+					} else {
+						models.StepLogger.Printf("Step %d: failed to start existing container %s for key %s: %v Output: %s", step.StepID, name, key, sErr, string(out2))
+					}
+				}
+			}
+			if reused {
+				continue
+			}
 
 			// Compute a per-key bind mount so each logical container sees the correct workspace
-			            // - original      -> <base_path>/original        mounted at <app_folder>
-            // - solution{1-4} -> <base_path>/volume_solutionX mounted at <app_folder>
-            // - golden        -> <base_path>/volume_golden    mounted at <app_folder>
-            hostPath := ""
-            switch key {
-            case "original":
-                hostPath = filepath.Join(step.BasePath, "original")
-            case "golden":
-                hostPath = filepath.Join(step.BasePath, "volume_golden")
-            default:
-                // solution1..solution4
-                hostPath = filepath.Join(step.BasePath, fmt.Sprintf("volume_%s", key))
+			// - original      -> <base_path>/original        mounted at <app_folder>
+			// - solution{1-4} -> <base_path>/volume_solutionX mounted at <app_folder>
+			// - golden        -> <base_path>/volume_golden    mounted at <app_folder>
+			hostPath := ""
+			switch key {
+			case "original":
+				hostPath = filepath.Join(step.BasePath, "original")
+			case "golden":
+				hostPath = filepath.Join(step.BasePath, "volume_golden")
+			default:
+				// solution1..solution4
+				hostPath = filepath.Join(step.BasePath, fmt.Sprintf("volume_%s", key))
 			}
 
 			// Determine container mount point
@@ -376,7 +395,7 @@ func processDockerPoolSteps(db *sql.DB, stepID int) error {
 			volumeMap := fmt.Sprintf("%s:%s", hostPath, mountPoint)
 
 			// Build final docker run args ensuring IMAGE appears before any command args
-			baseArgs := []string{"run", "-d", "--name", containerName, volumeArg, volumeMap}
+			baseArgs := []string{"run", "-d", "--name", containerName, "--network", "none", volumeArg, volumeMap}
 
 			// Split user-provided params into pre-image options and post-image args around the image
 			preImage := []string{}
@@ -496,23 +515,23 @@ func processDockerPoolSteps(db *sql.DB, stepID int) error {
 		}
 		newSettingsJSON, _ := json.Marshal(updatedConfig)
 
-        if hasIndexLock {
-            models.StoreStepResult(db, step.StepID, map[string]interface{}{
-                "result":  "failure",
-                "message": fmt.Sprintf("Detected .git/index.lock in containers: %s", strings.Join(lockedContainers, ", ")),
-            })
-        } else if len(gitStatusFailures) > 0 {
-            models.StoreStepResult(db, step.StepID, map[string]interface{}{
-                "result":  "failure",
-                "message": fmt.Sprintf("git status failed in containers: %s", strings.Join(gitStatusFailures, ", ")),
-            })
-        } else {
-            models.StoreStepResult(db, step.StepID, map[string]interface{}{
-                "result":  "success",
-                "message": fmt.Sprintf("Started/validated containers: %d; git status OK in all", len(taskSettings.ContainersMap)),
-            })
-        }
-        db.Exec("UPDATE steps SET settings = $1, updated_at = NOW() WHERE id = $2", string(newSettingsJSON), step.StepID)
+		if hasIndexLock {
+			models.StoreStepResult(db, step.StepID, map[string]interface{}{
+				"result":  "failure",
+				"message": fmt.Sprintf("Detected .git/index.lock in containers: %s", strings.Join(lockedContainers, ", ")),
+			})
+		} else if len(gitStatusFailures) > 0 {
+			models.StoreStepResult(db, step.StepID, map[string]interface{}{
+				"result":  "failure",
+				"message": fmt.Sprintf("git status failed in containers: %s", strings.Join(gitStatusFailures, ", ")),
+			})
+		} else {
+			models.StoreStepResult(db, step.StepID, map[string]interface{}{
+				"result":  "success",
+				"message": fmt.Sprintf("Started/validated containers: %d; git status OK in all", len(taskSettings.ContainersMap)),
+			})
+		}
+		db.Exec("UPDATE steps SET settings = $1, updated_at = NOW() WHERE id = $2", string(newSettingsJSON), step.StepID)
 	}
 	return nil
 }

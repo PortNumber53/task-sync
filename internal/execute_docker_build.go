@@ -16,6 +16,24 @@ import (
 // executeDockerBuild executes the docker build command and captures the image ID
 func executeDockerBuild(workDir string, config *models.DockerBuildConfig, stepID int, db *sql.DB, stepLogger *log.Logger) error {
 	// Process docker build parameters, replacing the image tag placeholder
+
+	if config.Force {
+		// Make sure --no-cache is present when forcing the build
+		hasNoCache := false
+		for _, param := range config.Parameters {
+			if strings.TrimSpace(param) == "--no-cache" {
+				hasNoCache = true
+				break
+			}
+		}
+		if !hasNoCache {
+			config.Parameters = append([]string{"--no-cache"}, config.Parameters...)
+			stepLogger.Printf("Step %d: Force run detected; prepending --no-cache to docker build parameters.", stepID)
+		} else {
+			stepLogger.Printf("Step %d: Force run detected; --no-cache already present in docker build parameters.", stepID)
+		}
+	}
+
 	var buildParams []string
 	// Convert DependsOn to a map for easier access
 	dependsOnMap := make(map[int]bool)

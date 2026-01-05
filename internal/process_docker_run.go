@@ -258,7 +258,19 @@ func processDockerRunSteps(db *sql.DB, stepID int) error {
 				continue
 			}
 			replacedParam := strings.Replace(param, "%%IMAGETAG%%", imageTagToUse, -1)
-			processedDockerRunParams = append(processedDockerRunParams, strings.Fields(replacedParam)...)
+			parts := strings.Fields(replacedParam)
+			for i := 0; i < len(parts); i++ {
+				token := parts[i]
+				if token == "--network" {
+					// Skip this token and the following network name if present.
+					i++
+					continue
+				}
+				if strings.HasPrefix(token, "--network=") {
+					continue
+				}
+				processedDockerRunParams = append(processedDockerRunParams, token)
+			}
 		}
 
 		if config.KeepForever {
@@ -285,7 +297,7 @@ func processDockerRunSteps(db *sql.DB, stepID int) error {
 		}
 		containerName := fmt.Sprintf("tasksync_step%d_%s", step.StepID, randomSuffix)
 
-		detachedParams := append([]string{"-d", "--name", containerName}, processedDockerRunParams...)
+		detachedParams := append([]string{"-d", "--name", containerName, "--network", "none"}, processedDockerRunParams...)
 
 		cmdArgs := append([]string{"run"}, detachedParams...)
 		runCmd := exec.Command("docker", cmdArgs...)

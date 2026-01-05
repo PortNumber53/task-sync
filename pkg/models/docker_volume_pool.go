@@ -777,9 +777,21 @@ func RunDockerCommand(params []string, containerName string, logger *log.Logger,
 		parts := strings.Split(params[i], " ")
 		for _, part := range parts {
 			trimmedPart := strings.TrimSpace(part)
-			if trimmedPart != "" {
-				flattened = append(flattened, trimmedPart)
+			if trimmedPart == "" {
+				continue
 			}
+			// Skip any user-provided network configuration to enforce internal default.
+			if trimmedPart == "--network" {
+				// Skip the network name argument if present.
+				if i+1 < len(params) {
+					i++
+				}
+				continue
+			}
+			if strings.HasPrefix(trimmedPart, "--network=") {
+				continue
+			}
+			flattened = append(flattened, trimmedPart)
 		}
 	}
 	// Avoid duplicate -d if already provided in parameters
@@ -793,7 +805,7 @@ func RunDockerCommand(params []string, containerName string, logger *log.Logger,
 	if detached && !hasDetach {
 		flattened = append([]string{"-d"}, flattened...)
 	}
-	cmdArgs := append([]string{"run", "--name", containerName}, flattened...)
+	cmdArgs := append([]string{"run", "--name", containerName, "--network", "none"}, flattened...)
 	logger.Printf("RunDockerCommand: flattened args for %s: %v", containerName, flattened)
 	logger.Printf("Constructed Docker command for container %s: docker %s", containerName, strings.Join(cmdArgs, " "))
 

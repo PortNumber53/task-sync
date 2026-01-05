@@ -25,8 +25,7 @@ func getStepProcessors(force bool, golden bool) map[string]func(*sql.DB, *models
 			return nil
 		},
 		"docker_build": func(db *sql.DB, se *models.StepExec, logger *log.Logger) error {
-			processDockerBuildSteps(db, logger, se.StepID)
-			return nil
+			return processDockerBuildSteps(db, logger, se)
 		},
 		"docker_run": func(db *sql.DB, se *models.StepExec, logger *log.Logger) error {
 			return processDockerRunSteps(db, se.StepID)
